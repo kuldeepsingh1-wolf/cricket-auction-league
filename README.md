@@ -48,3 +48,9 @@ Caveats: nationality and bowling style are hand-curated (`data/curated.json`); b
 
 ## 3D stadium view
 The match theatre has a **🎮 3D** mode (Three.js, bundled in `public/vendor`, MIT licence). It replays every ball of the stored event log in a procedural stadium: run-up, delivery, shot, fielders, boundaries, stumps flying, umpire signals, crowd, day/night. Cameras: Auto (broadcast + ball follow), Batter, Top, Orbit (drag/scroll). The result of each ball always comes from the event log; the in-between motion (shot direction, which fielder collects) is cosmetic and deterministic per ball. Toggle it off for the 2D text view (the choice is remembered). Falls back to 2D when WebGL is unavailable.
+
+## Player photos
+Where a freely licensed photo exists on Wikipedia/Wikimedia Commons it is shown instead of the generated avatar (hot-linked from Wikimedia, with author and licence credited in the player stats window). Players without a free photo keep the avatar. Refresh with `node scripts/fetch-photos.js` (writes `data/photos.json`; polite rate limit, resumable). Photos are not always current or in the right kit.
+
+### Your own photos
+Drop images in `public/players/` named like `ms-dhoni.jpg` (exact names for every player: `public/players/FILENAMES.txt`, refresh with `node scripts/photo-checklist.js`). They take priority over the Wikimedia photos. Optional credits in `public/players/credits.json` (`{"ms-dhoni": "Photographer"}`). Only use images you have the rights to.

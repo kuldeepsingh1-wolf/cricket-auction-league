@@ -6,6 +6,8 @@ const { buildPool: legacyPool, ROLES } = require('./players');
 const ipl = require('./iplData');
 const T = require('./tournament');
 const lots = require('./lots');
+const { photoFor } = require('./photos');
+const PHOTOS = (() => { try { return require('../data/photos.json'); } catch (e) { return {}; } })();   // free-licence Wikimedia photos (scripts/fetch-photos.js)
 const { Hub } = require('./matches');
 const SC = require('../public/scorecard');
 
@@ -724,6 +726,7 @@ class Room {
       id: p.id, name: p.name, country: p.country, countryCode: p.countryCode, role: p.role, categories: p.categories || [p.role],
       basePrice: p.basePrice, priceSource: p.priceSource || null, bowlingStyle: p.bowlingStyle || null, stats: p.stats || null,
       firstSeason: p.firstSeason || null, statSeason: p.statSeason || null, teams: p.teams || null,
+      photo: photoFor(p.name, PHOTOS),
       lotCategory: (this.lotCategory && this.lotCategory[p.id]) || null
     };
   }

@@ -29,7 +29,13 @@
     AFG: ['#0b5fa5', '#d32011'], PAK: ['#0a4a22', '#b7f0c9'], SRI: ['#1d3f9e', '#f5a800'], BAN: ['#0a6a4e', '#f42a41']
   };
   const SKIN = ['#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#b9794a', '#f5d0a9'];
+  // Real photo (free Wikimedia licence) on top of the generated avatar; if the image fails to load the avatar shows.
   function avatar(p) {
+    const svg = avatarSvg(p);
+    if (!p.photo) return svg;
+    return `<div class="ph">${svg}<img src="${esc(p.photo.u)}" alt="${esc(p.name)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()"></div>`;
+  }
+  function avatarSvg(p) {
     const [c1, c2] = COUNTRY[p.countryCode] || ['#2a7', '#fa0'];
     const skin = SKIN[p.id % SKIN.length];
     const parts = p.name.split(' ');
@@ -737,7 +743,7 @@
     const row = (label, b) => !b ? '' : `<tr><td>${label}</td><td>${b.matches}</td><td>${b.bat.runs}</td><td>${b.bat.avg == null ? '-' : b.bat.avg}</td><td>${b.bat.sr == null ? '-' : b.bat.sr}</td><td>${b.bat.hs}</td><td>${b.bat.fours}/${b.bat.sixes}</td><td>${b.bowl.wkts}</td><td>${b.bowl.econ == null ? '-' : b.bowl.econ}</td><td>${b.bowl.best}</td></tr>`;
     const back = document.createElement('div');
     back.className = 'modal-back';
-    back.innerHTML = `<div class="modal" style="width:min(640px,100%)"><div class="row" style="gap:14px"><div style="width:84px;flex:none">${avatar(p)}</div><div><h3 style="margin:0">${esc(p.name)}</h3>
+    back.innerHTML = `<div class="modal" style="width:min(640px,100%)"><div class="row" style="gap:14px"><div style="width:84px;flex:none">${avatar(p)}${p.photo ? (p.photo.f ? `<div class="ph-credit"><a href="${esc(p.photo.f)}" target="_blank" rel="noopener noreferrer">Photo: ${esc(p.photo.a)}, ${esc(p.photo.l)}</a></div>` : `<div class="ph-credit">Photo: ${esc(p.photo.a)}</div>`) : ''}</div><div><h3 style="margin:0">${esc(p.name)}</h3>
       <div class="chips" style="justify-content:flex-start">${(p.categories || []).map(c => `<span class="chip">${esc(c)}</span>`).join('')}</div>
       <div class="muted" style="font-size:13px;margin-top:6px">${esc(p.country)} · base ${fmt(p.basePrice)} <span title="Simulation tier derived from recent performance - not a real auction price">(sim tier)</span></div></div></div>
       ${st ? `<div style="overflow-x:auto;margin-top:12px"><table class="table sc"><thead><tr><th></th><th>M</th><th>Runs</th><th>Avg</th><th>SR</th><th>HS</th><th>4s/6s</th><th>Wkts</th><th>Econ</th><th>Best</th></tr></thead><tbody>${row('IPL ' + esc(S2), st.season)}${row('Career', st.career)}</tbody></table></div>` : ''}
