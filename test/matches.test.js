@@ -129,7 +129,9 @@ async function test(n, fn) { process.stdout.write(`- ${n} ... `); try { await fn
     const rows = srv.persist.db.prepare('SELECT SUM(runs) s FROM batting_stats WHERE room_code=? AND player_id=?').get(r.code, top.id);
     assert.strictEqual(rows.s, top.runs);
     const nMatches = srv.persist.db.prepare('SELECT COUNT(*) n FROM matches WHERE room_code=?').get(r.code).n;
-    assert.strictEqual(nMatches, fx.length + 1, 'friendly + league matches saved');
+    const nPlayoff = A.state.tournament.playoffs.matches.length;
+    assert(A.state.tournament.playoffs.matches.every(m => m.matchId), 'playoff matches saved');
+    assert.strictEqual(nMatches, fx.length + nPlayoff + 1, 'friendly + league + playoff matches saved');
     assert(srv.persist.db.prepare('SELECT COUNT(*) n FROM sim_auction_sales').get().n > 0, 'auction saved separately from historical_auctions');
     assert.strictEqual(srv.persist.db.prepare('SELECT COUNT(*) n FROM historical_auctions').get().n, 0, 'no fabricated historical prices');
   });

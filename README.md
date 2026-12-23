@@ -12,6 +12,7 @@ Node/Express/Socket.IO server, vanilla JS client, SQLite persistence.
 - **Custom franchises**: name, owner, logo upload, jersey colours.
 - **Ball-by-ball T20 engine** (2 innings, powerplay/death, extras, free hits, super over) driven by real outcome histograms, pitch, venue, weather, form, pressure, strategy, fatigue.
 - **Scorecards built only from simulated events**; replay theatre with Play/Pause/Resume, 1x/2x/4x, next over, skip, full scorecard; contextual commentary.
+- **Playoffs**: top 4 play Qualifier 1, Eliminator, Qualifier 2 and the Final (3 teams: Eliminator + Final).
 - **Match invitations** (invite/accept/reject, stadium, pitch, weather, schedule, XI, toss) plus round-robin tournament with points table + NRR.
 - **Permanent stats & leaderboards** (SQLite).
 - **Voice chat**: built-in WebRTC mesh signalled through Socket.IO (optional, mic permission handled).

@@ -177,7 +177,16 @@ async function runAuction(clients, { bidRounds = 2 } = {}) {
     assert(t.fixtures.every(f => f.result && f.result.innings.length === 2));
     const pts = t.standings.reduce((a, r) => a + r.points, 0);
     assert.strictEqual(pts, 2 * t.fixtures.length, '2 points per match');
-    assert.strictEqual(t.champion, t.standings[0].teamId);
+    // 3 teams: Eliminator (2v3) then Final (1 v winner); champion = Final winner
+    const po = t.playoffs;
+    assert(po && po.matches.map(m => m.id).join() === 'el,fn', 'eliminator + final');
+    assert(po.matches.every(m => m.result && m.matchId), 'playoffs played and saved');
+    assert.strictEqual(po.matches[0].home, t.standings[1].teamId);
+    assert.strictEqual(po.matches[0].away, t.standings[2].teamId);
+    assert.strictEqual(po.matches[1].home, t.standings[0].teamId);
+    assert.strictEqual(po.matches[1].away, po.matches[0].result.winner);
+    assert.strictEqual(t.champion, po.matches[1].result.winner);
+    assert.strictEqual(pts, 2 * t.fixtures.length, 'playoffs do not touch the points table');
     for (let i = 1; i < t.standings.length; i++) {
       const a = t.standings[i - 1], b = t.standings[i];
       assert(a.points > b.points || (a.points === b.points && a.nrr >= b.nrr), 'sorted by points then NRR');
@@ -202,7 +211,16 @@ async function runAuction(clients, { bidRounds = 2 } = {}) {
     assert.strictEqual(pairs.size, 6, 'every pair meets exactly once');
     await host.call('tournament:all');
     await until(() => host.state.phase === 'finished', 'finished');
-    assert(host.state.tournament.champion);
+    const t4 = host.state.tournament, ms = Object.fromEntries(t4.playoffs.matches.map(m => [m.id, m]));
+    assert.deepStrictEqual(Object.keys(ms), ['q1', 'el', 'q2', 'fn']);
+    const st = t4.standings.map(r => r.teamId);
+    assert.deepStrictEqual([ms.q1.home, ms.q1.away, ms.el.home, ms.el.away], [st[0], st[1], st[2], st[3]], 'seeding 1v2, 3v4');
+    assert.strictEqual(ms.q2.home, ms.q1.result.loser);
+    assert.strictEqual(ms.q2.away, ms.el.result.winner);
+    assert.strictEqual(ms.fn.home, ms.q1.result.winner);
+    assert.strictEqual(ms.fn.away, ms.q2.result.winner);
+    assert.strictEqual(t4.champion, ms.fn.result.winner);
+    assert(!JSON.stringify(t4.playoffs).includes('undefined'));
     clients.forEach(c => c.socket.close());
   });
 

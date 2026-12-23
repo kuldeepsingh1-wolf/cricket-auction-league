@@ -359,7 +359,7 @@
         <li>2 to 8 friends join one private room with a 5-letter code, each with a custom franchise.</li>
         <li>The host brings players up one at a time. Everyone bids in real time; each bid adds ₹25 lakh and resets the clock.</li>
         <li>When the timer runs out the highest bidder wins the player. Keep an eye on your purse!</li>
-        <li>After the auction the host starts a tournament - every team plays every other team. The points table crowns the champion.</li>
+        <li>After the auction the host starts a tournament - every team plays every other team, then the top 4 play IPL-style playoffs (Qualifier 1, Eliminator, Qualifier 2, Final).</li>
       </ol></div>`;
   }
 
@@ -659,17 +659,21 @@
       ? `<div class="host-controls" style="margin-bottom:14px"><button class="btn primary" data-act="playNext">▶ Play next match</button><button class="btn gold" data-act="playAll">⏩ Simulate all remaining</button></div>`
       : (r.phase === 'tournament' ? '<p class="muted center">The host plays the matches - sit back and watch!</p>' : (host ? '<div class="host-controls" style="margin-bottom:14px"><button class="btn ghost" data-act="rematch">New game (back to lobby)</button></div>' : ''));
     const rounds = [...new Set(t.fixtures.map(f => f.round))];
-    return champ + controls + `<div class="muted" style="margin-bottom:10px">${played}/${t.fixtures.length} matches played</div>` +
+    const po = t.playoffs;
+    const poHtml = po ? `<h3 class="po-title">🏆 Playoffs</h3><div class="po-seeds">${po.seeds.map((id, i) => `<span class="chip">#${i + 1} ${esc(teamName(id))}</span>`).join('')}</div>
+      <div class="grid teams">${po.matches.map(m => fixtureCard(m, false)).join('')}</div>` : '';
+    return champ + controls + `<div class="muted" style="margin-bottom:10px">${played}/${t.fixtures.length} league matches played${po ? ' · playoffs ' + po.matches.filter(m => m.result).length + '/' + po.matches.length : (t.fixtures.length === played ? '' : ' · top ' + Math.min(4, r.teams.length) + ' go through to the playoffs')}</div>` + poHtml +
       rounds.map(rd => `<h3 class="muted" style="margin:14px 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.1em">Round ${rd}</h3><div class="grid teams">${t.fixtures.filter(f => f.round === rd).map(f => fixtureCard(f, newest && newest.id === f.id)).join('')}</div>`).join('');
   }
   function fixtureCard(f, isNew) {
     const res = f.result;
     const line = (teamId, inn) => {
+      if (!teamId) return '<div class="fx-team"><span class="muted">To be decided</span><span class="muted">-</span></div>';
       const win = res && res.winner === teamId;
       return `<div class="fx-team ${win ? 'win' : ''}"><span>${teamDot(teamId)} ${esc(teamName(teamId))} ${win ? '🏅' : ''}</span>
         ${inn ? `<span class="score">${inn.runs}/${inn.wkts}<small>(${overs(inn.balls)})</small></span>` : '<span class="muted">-</span>'}</div>`;
     };
-    return `<div class="card fixture ${isNew ? 'fx-new' : ''}"><div class="head"><span>Match ${esc(f.id.slice(1))}</span><span>${res ? 'Result' : 'Upcoming'}</span></div>
+    return `<div class="card fixture ${isNew ? 'fx-new' : ''}"><div class="head"><span>${f.label ? '<b class="gold">' + esc(f.label) + '</b>' : 'Match ' + esc(f.id.slice(1))}</span><span>${res ? 'Result' : (f.home && f.away ? 'Up next' : 'Waiting')}</span></div>
       ${line(f.home, res && res.innings[0])}${line(f.away, res && res.innings[1])}
       ${res ? `<div class="fx-summary">${esc(res.summary)}</div>
         ${res.potm ? `<div class="fx-perf">🏅 Player of the Match: <b>${esc(res.potm.name)}</b></div>` : ''}
@@ -681,8 +685,8 @@
     const r = S.room, t = r.tournament;
     const champ = t.champion ? `<div class="champ-banner"><div style="font-size:44px">🏆</div><h2>${esc(teamName(t.champion))} are the champions!</h2><button class="btn gold small" data-act="showChamp" style="margin-top:10px">Replay celebration</button></div>` : '';
     return champ + `<div class="card"><h3>Points table</h3><div style="overflow-x:auto"><table class="table"><thead><tr><th>#</th><th>Team</th><th>P</th><th>W</th><th>L</th><th>NRR</th><th>Pts</th></tr></thead><tbody>
-      ${t.standings.map((s, i) => `<tr class="${i === 0 ? 'top' : ''}"><td>${i + 1}</td><td>${teamDot(s.teamId)} ${esc(teamName(s.teamId))}</td><td>${s.played}</td><td>${s.won}</td><td>${s.lost}</td><td>${s.nrr > 0 ? '+' : ''}${s.nrr.toFixed(3)}</td><td class="pts">${s.points}</td></tr>`).join('')}
-      </tbody></table></div><p class="muted" style="font-size:12px;margin:10px 0 0">2 points for a win. Ties on points are split by net run rate.</p></div>`;
+      ${t.standings.map((s, i) => `<tr class="${i === 0 ? 'top' : ''}"><td>${i + 1}${r.teams.length >= 3 && i < 4 ? ' <span class="gold" title="Qualifies for the playoffs">●</span>' : ''}</td><td>${teamDot(s.teamId)} ${esc(teamName(s.teamId))}</td><td>${s.played}</td><td>${s.won}</td><td>${s.lost}</td><td>${s.nrr > 0 ? '+' : ''}${s.nrr.toFixed(3)}</td><td class="pts">${s.points}</td></tr>`).join('')}
+      </tbody></table></div><p class="muted" style="font-size:12px;margin:10px 0 0">2 points for a win. Ties on points are split by net run rate. ● = qualifies for the playoffs (top 4; top 3 in a 3-team league).</p></div>`;
   }
   function championScreen() {
     const r = S.room, t = r.tournament, id = t.champion, row = t.standings.find(s => s.teamId === id);

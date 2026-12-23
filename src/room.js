@@ -590,19 +590,17 @@ class Room {
     if (this.phase !== 'auction_done') return fail('Finish the auction first.');
     this.tournament = T.createTournament(this.players.map(p => p.id));
     this.phase = 'tournament';
-    this.log('info', `The tournament begins! ${this.tournament.fixtures.length} matches in a round-robin.`);
+    this.log('info', `The tournament begins! ${this.tournament.fixtures.length} league matches, then playoffs for the top teams.`);
     this.emit({ type: 'tournament_start' });
     this.touch();
     this.notify();
     return { ok: true };
   }
 
-  playOne() {
-    const t = this.tournament;
-    const f = t.fixtures.find(x => !x.result);
-    if (!f) return null;
+  /** Simulate one fixture or playoff match with the ball-by-ball engine and store its summary on `f`. */
+  playFixture(f, kind) {
     const a = this.getPlayer(f.home), b = this.getPlayer(f.away);
-    const res = this.hub.playMatch({ kind: 'league', homeId: a.id, awayId: b.id });
+    const res = this.hub.playMatch({ kind, homeId: a.id, awayId: b.id });
     const rec = res.record;
     const inns = res.sim.result.innings.map(i => ({
       teamId: i.team, runs: i.runs, wkts: i.wkts, balls: i.balls, nrrBalls: i.wkts >= 10 ? 120 : i.balls
@@ -618,16 +616,47 @@ class Room {
       potm: rec.potm && { name: rec.potm.name, teamId: rec.potm.team }
     };
     const [i1, i2] = inns;
-    this.log('match', `${a.team} ${i1.runs}/${i1.wkts} vs ${b.team} ${i2.runs}/${i2.wkts} - ${f.result.summary}`);
+    this.log('match', `${f.label ? f.label + ': ' : ''}${a.team} ${i1.runs}/${i1.wkts} vs ${b.team} ${i2.runs}/${i2.wkts} - ${f.result.summary}`);
     this.emit({ type: 'match', fixtureId: f.id, winner: f.result.winner });
-    if (t.fixtures.every(x => x.result)) this.finishTournament();
     return f;
   }
 
-  finishTournament() {
+  playOne() {
+    const t = this.tournament;
+    const f = t.fixtures.find(x => !x.result);
+    if (f) {
+      this.playFixture(f, 'league');
+      if (t.fixtures.every(x => x.result)) this.startPlayoffs();
+      return f;
+    }
+    if (t.playoffs) {
+      const m = T.nextPlayoff(t.playoffs);
+      if (!m) return null;
+      this.playFixture(m, 'playoff');
+      T.resolvePlayoffs(t.playoffs);
+      if (m.id === 'fn') this.finishTournament(m.result.winner);
+      else {
+        const nx = T.nextPlayoff(t.playoffs);
+        if (nx) this.log('info', `Next: ${nx.label} - ${this.getPlayer(nx.home).team} vs ${this.getPlayer(nx.away).team}`);
+      }
+      return m;
+    }
+    return null;
+  }
+
+  startPlayoffs() {
     const t = this.tournament;
     const table = T.computeStandings(t.fixtures, this.players.map(p => p.id));
-    t.champion = table[0].teamId;
+    t.playoffs = T.createPlayoffs(table.map(r => r.teamId));
+    if (!t.playoffs) return this.finishTournament(table[0].teamId);
+    t.status = 'playoffs';
+    this.log('info', `🏁 League stage over! Playoffs: ${t.playoffs.seeds.map(id => this.getPlayer(id).team).join(', ')}.`);
+    this.emit({ type: 'playoffs_start' });
+  }
+
+  finishTournament(championId) {
+    const t = this.tournament;
+    t.champion = championId;
     t.status = 'complete';
     this.phase = 'finished';
     const champ = this.getPlayer(t.champion);
@@ -741,6 +770,7 @@ class Room {
         status: t.status,
         champion: t.champion,
         fixtures: t.fixtures,
+        playoffs: t.playoffs || null,
         standings: T.computeStandings(t.fixtures, this.players.map(p => p.id))
       }
     };

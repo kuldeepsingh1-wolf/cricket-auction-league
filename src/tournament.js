@@ -161,4 +161,38 @@ function computeStandings(fixtures, teamIds) {
   return list.map(r => ({ ...r, nrr: Math.round(r.nrr * 1000) / 1000 }));
 }
 
-module.exports = { roundRobin, createTournament, simulateMatch, computeStandings, strength, ballsToOvers };
+/**
+ * IPL-style playoffs from the final table (top-first team ids).
+ * 4+ teams: Qualifier 1 (1v2), Eliminator (3v4), Qualifier 2 (loser Q1 v winner Elim), Final.
+ * 3 teams : Eliminator (2v3), Final (1 v winner).  Fewer than 3 teams: no playoffs.
+ */
+function createPlayoffs(ranked) {
+  const n = ranked.length;
+  if (n < 3) return null;
+  const seed = k => ({ seed: k, team: ranked[k - 1] });
+  const m = (id, label, home, away) => ({ id, label, home: null, away: null, src: { home, away }, result: null, matchId: null });
+  const matches = n >= 4
+    ? [m('q1', 'Qualifier 1', seed(1), seed(2)), m('el', 'Eliminator', seed(3), seed(4)),
+       m('q2', 'Qualifier 2', { loser: 'q1' }, { winner: 'el' }), m('fn', 'Final', { winner: 'q1' }, { winner: 'q2' })]
+    : [m('el', 'Eliminator', seed(2), seed(3)), m('fn', 'Final', seed(1), { winner: 'el' })];
+  const po = { matches, seeds: ranked.slice(0, Math.min(4, n)) };
+  resolvePlayoffs(po);
+  return po;
+}
+
+/** Fill in teams of later matches from earlier results. */
+function resolvePlayoffs(po) {
+  const byId = Object.fromEntries(po.matches.map(x => [x.id, x]));
+  const pick = ref => {
+    if (!ref) return null;
+    if (ref.team) return ref.team;
+    const src = byId[ref.winner || ref.loser];
+    if (!src || !src.result) return null;
+    return ref.winner ? src.result.winner : src.result.loser;
+  };
+  po.matches.forEach(x => { if (!x.result) { x.home = pick(x.src.home); x.away = pick(x.src.away); } });
+}
+
+function nextPlayoff(po) { return po.matches.find(x => !x.result && x.home && x.away) || null; }
+
+module.exports = { createPlayoffs, resolvePlayoffs, nextPlayoff, roundRobin, createTournament, simulateMatch, computeStandings, strength, ballsToOvers };
