@@ -205,7 +205,7 @@ class Room {
       this.players.forEach(p => { p.purse = b; });
     }
     if (season !== undefined) {
-      if (!ipl.seasons.includes(String(season))) return fail('Unknown season.');
+      if (String(season) !== ipl.LEGENDS && !ipl.seasons.includes(String(season))) return fail('Unknown season.');
       this.settings.season = String(season);
     }
     this.touch();
@@ -273,7 +273,7 @@ class Room {
     this.lastResult = null;
     this.lotCounter = 0;
     this.phase = 'auction';
-    this.log('info', `The auction has begun! ${this.pool.length} players (IPL ${this.settings.season} data), ${formatMoney(this.settings.budget)} purse each.`);
+    this.log('info', `The auction has begun! ${this.pool.length} players (${this.settings.season === 'legends' ? 'IPL legends, peak-season' : 'IPL ' + this.settings.season} data), ${formatMoney(this.settings.budget)} purse each.`);
     this.emit({ type: 'auction_start' });
     this.touch();
     this.notify();
@@ -546,7 +546,7 @@ class Room {
     return {
       id: p.id, name: p.name, country: p.country, countryCode: p.countryCode, role: p.role, categories: p.categories || [p.role],
       basePrice: p.basePrice, priceSource: p.priceSource || null, bowlingStyle: p.bowlingStyle || null, stats: p.stats || null,
-      firstSeason: p.firstSeason || null, teams: p.teams || null
+      firstSeason: p.firstSeason || null, statSeason: p.statSeason || null, teams: p.teams || null
     };
   }
 

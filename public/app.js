@@ -638,7 +638,7 @@
   /* ---- player detail ---- */
   function statLine(p) {
     const st = p.stats; if (!st) return '';
-    const season = S.room.settings.season;
+    const season = p.statSeason || S.room.settings.season;
     const f = (b, w) => {
       const bat = b.bat.balls ? `${b.bat.runs} runs · avg ${b.bat.avg == null ? '-' : b.bat.avg} · SR ${b.bat.sr}` : '';
       const bowl = b.bowl.balls ? `${b.bowl.wkts} wkts · econ ${b.bowl.econ}` : '';
@@ -648,7 +648,7 @@
   }
   function playerModal(id) {
     const p = poolById(+id); if (!p) return;
-    const st = p.stats, S2 = S.room.settings.season;
+    const st = p.stats, S2 = p.statSeason || S.room.settings.season;
     const row = (label, b) => !b ? '' : `<tr><td>${label}</td><td>${b.matches}</td><td>${b.bat.runs}</td><td>${b.bat.avg == null ? '-' : b.bat.avg}</td><td>${b.bat.sr == null ? '-' : b.bat.sr}</td><td>${b.bat.hs}</td><td>${b.bat.fours}/${b.bat.sixes}</td><td>${b.bowl.wkts}</td><td>${b.bowl.econ == null ? '-' : b.bowl.econ}</td><td>${b.bowl.best}</td></tr>`;
     const back = document.createElement('div');
     back.className = 'modal-back';
@@ -684,7 +684,7 @@
         <button class="btn ghost small" data-act="removeLogo">Remove logo</button><div class="grow"></div><button class="btn primary small" data-act="saveProfile">Save franchise</button></div></div>
       <div class="card"><h3>Auction settings ${host ? '' : '<span class="tag wait">host only</span>'}</h3>
         <div class="field"><label for="setBudget">Budget per team</label><select class="input" id="setBudget" ${host ? '' : 'disabled'}>${budgets.map(b => `<option value="${b}" ${b === r.settings.budget ? 'selected' : ''}>${fmt(b)}</option>`).join('')}</select></div>
-        <div class="field"><label for="setSeason">Player data season</label><select class="input" id="setSeason" ${host ? '' : 'disabled'}>${r.settings.seasons.filter(s => +s >= 2020).map(s => `<option value="${s}" ${s === r.settings.season ? 'selected' : ''}>IPL ${s} (stats up to ${s})</option>`).join('')}</select></div>
+        <div class="field"><label for="setSeason">Player data season</label><select class="input" id="setSeason" ${host ? '' : 'disabled'}>${r.settings.seasons.filter(s => +s >= 2020).map(s => `<option value="${s}" ${s === r.settings.season ? 'selected' : ''}>IPL ${s} (stats up to ${s})</option>`).join('')}<option value="legends" ${r.settings.season === 'legends' ? 'selected' : ''}>⭐ IPL Legends (each star at his peak season)</option></select></div>
         <p class="muted" style="font-size:13px;margin:0">Players come from real IPL ball-by-ball data (Cricsheet, ODC-By). Base prices are <b>simulation tiers</b>, not real auction prices. Your game is stored separately from historical auctions.</p></div></div>`;
   }
   function resizeLogo(file) {

@@ -75,10 +75,17 @@ function simProfile(p, season) {
   return { bat: mix('bat'), bowl: mix('bowl'), bowlBalls: balls, wides, noballs: nbs };
 }
 
+const LEGENDS = 'legends';
+
 function buildPool(season = LATEST) {
+  if (season === LEGENDS) return buildLegends();
+  return buildSeason(season);
+}
+
+function buildSeason(season, only) {
   const prev = String(Number(season) - 1);
   const list = [];
-  for (const p of Object.values(RAW.players)) {
+  for (const p of (only || Object.values(RAW.players))) {
     const cur = p.seasons[season];
     if (!cur || cur.matches < 3) continue;
     const win = [cur, p.seasons[prev]].filter(Boolean);
@@ -120,7 +127,7 @@ function buildPool(season = LATEST) {
     list.push({
       cricsheetId: p.id, name: p.name, countryCode: code, country: COUNTRY_NAMES[code] || code,
       nationalitySource: 'curated', role, categories: [...new Set(cats)], bowlingStyle: style,
-      batPosition: meanPos ? +meanPos.toFixed(1) : null, impact, firstSeason,
+      batPosition: meanPos ? +meanPos.toFixed(1) : null, impact, firstSeason, statSeason: season,
       teams: cur.teams, stats: totals, sim: simProfile(p, season)
     });
   }
@@ -134,6 +141,30 @@ function buildPool(season = LATEST) {
   list.sort((a, b) => a.name.localeCompare(b.name));
   list.forEach((p, i) => { p.id = i + 1; });
   return list;
+}
+
+// "Legends": every player is shown at his peak IPL season (2019+), so retired/famous names
+// (Dhoni, Gayle, de Villiers, Raina, Russell, Warner...) can be auctioned. Stats are still exact.
+function buildLegends() {
+  const lists = new Map();
+  for (const p of Object.values(RAW.players)) {
+    let best = null, bi = 0;
+    for (const [s, x] of Object.entries(p.seasons)) {
+      if (x.matches < 6) continue;
+      const imp = x.bat.runs + x.bat.sixes * 2 + x.bowl.wkts * 22;
+      if (imp > bi) { bi = imp; best = s; }
+    }
+    if (best) { if (!lists.has(best)) lists.set(best, []); lists.get(best).push(p); }
+  }
+  let all = [];
+  for (const [s, ps] of lists) all = all.concat(buildSeason(s, ps));
+  all.sort((a, b) => b.impact - a.impact);
+  all = all.slice(0, 160);
+  all.sort((a, b) => b.impact - a.impact);
+  all.forEach((p, i) => { const r = i / all.length; p.basePrice = r < 0.08 ? 200 : r < 0.2 ? 150 : r < 0.4 ? 100 : r < 0.7 ? 75 : 50; p.priceSource = 'simulation-tier'; });
+  all.sort((a, b) => a.name.localeCompare(b.name));
+  all.forEach((p, i) => { p.id = i + 1; });
+  return all;
 }
 
 const venues = Object.entries(RAW.venues)
@@ -152,6 +183,6 @@ const leagueVenue = (() => {
 })();
 
 module.exports = {
-  buildPool, seasons, LATEST, venues, leagueVenue, league: RAW.league, source: RAW.source, matchesUsed: RAW.matchesUsed,
+  buildPool, LEGENDS, seasons, LATEST, venues, leagueVenue, league: RAW.league, source: RAW.source, matchesUsed: RAW.matchesUsed,
   attribution: 'Ball-by-ball data: Cricsheet.org, ODC-By 1.0 licence.', COUNTRY_NAMES
 };
