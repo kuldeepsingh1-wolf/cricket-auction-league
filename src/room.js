@@ -5,6 +5,7 @@ const BASE_CONFIG = require('./config');
 const { buildPool: legacyPool, ROLES } = require('./players');
 const ipl = require('./iplData');
 const T = require('./tournament');
+const lots = require('./lots');
 const { Hub } = require('./matches');
 const SC = require('../public/scorecard');
 
@@ -263,14 +264,21 @@ class Room {
     this.pool = this.config.PLAYER_SOURCE === 'legacy'
       ? legacyPool()
       : ipl.buildPool(this.settings.season).map(p => ({ ...p, status: 'available', price: 0, teamId: null }));
-    if (this.config.POOL_SIZE > 0) this.pool = shuffle(this.pool).slice(0, this.config.POOL_SIZE);
+    // Lot size follows the number of teams (4 teams ~70 players, 5 ~78, 8 ~100) and is chosen so every
+    // category is represented and the elite players are never dropped. POOL_SIZE (tests) overrides it.
+    const cats = lots.categorize(this.pool);
+    const size = this.config.POOL_SIZE > 0 ? this.config.POOL_SIZE
+      : lots.lotSizeFor(this.players.length, { minSquad: this.config.MIN_SQUAD, poolSize: this.pool.length });
+    const full = this.pool.length;
+    this.pool = this.config.POOL_SIZE > 0 ? shuffle(this.pool).slice(0, size) : lots.selectLot(this.pool, size, undefined, cats);
+    this.lotCategory = Object.fromEntries(this.pool.map(p => [p.id, cats[p.id]]));
     this.poolStatic = this.pool.map(p => this.staticPlayer(p));
     this.poolVersion++;
-    // Marquee set: the ~10% best players (by real impact) go under the hammer first.
+    // Marquee set: the ~10% best players (by real impact) go under the hammer first, then categories rotate.
     const nMarq = this.pool.some(p => p.impact) ? Math.min(10, Math.floor(this.pool.length / 10)) : 0;
-    const byImpact = [...this.pool].sort((a, b) => (b.impact || 0) - (a.impact || 0)).slice(0, nMarq).map(p => p.id);
-    this.marquee = new Set(byImpact);
-    this.queue = shuffle(byImpact).concat(shuffle(this.pool.map(p => p.id).filter(id => !this.marquee.has(id))));
+    const plan = lots.buildQueue(this.pool, nMarq, undefined, cats);
+    this.marquee = plan.marquee;
+    this.queue = plan.order;
     this.fast = false; clearTimeout(this.fastTimer); this.recalls = 0;
     this.players.forEach(p => { p.purse = this.settings.budget; p.squad = []; p.watch = {}; });
     this.history = [];
@@ -278,7 +286,7 @@ class Room {
     this.lastResult = null;
     this.lotCounter = 0;
     this.phase = 'auction';
-    this.log('info', `The auction has begun! ${this.pool.length} players (${this.settings.season === 'legends' ? 'IPL legends, peak-season' : 'IPL ' + this.settings.season} data), ${formatMoney(this.settings.budget)} purse each.`);
+    this.log('info', `The auction has begun! ${this.pool.length} of ${full} players (${this.settings.season === 'legends' ? 'IPL legends, peak-season' : 'IPL ' + this.settings.season} data), ${formatMoney(this.settings.budget)} purse each.`);
     this.emit({ type: 'auction_start' });
     this.touch();
     this.notify();
@@ -615,8 +623,8 @@ class Room {
       topBowler: bowl && { name: bowl.name, wkts: bowl.wkts, runs: bowl.runs, teamId: bowl.team },
       potm: rec.potm && { name: rec.potm.name, teamId: rec.potm.team }
     };
-    const [i1, i2] = inns;
-    this.log('match', `${f.label ? f.label + ': ' : ''}${a.team} ${i1.runs}/${i1.wkts} vs ${b.team} ${i2.runs}/${i2.wkts} - ${f.result.summary}`);
+    const ia = inns.find(i => i.teamId === a.id), ib = inns.find(i => i.teamId === b.id);
+    this.log('match', `${f.label ? f.label + ': ' : ''}${a.team} ${ia.runs}/${ia.wkts} vs ${b.team} ${ib.runs}/${ib.wkts} - ${f.result.summary}`);
     this.emit({ type: 'match', fixtureId: f.id, winner: f.result.winner });
     return f;
   }
@@ -715,7 +723,8 @@ class Room {
     return {
       id: p.id, name: p.name, country: p.country, countryCode: p.countryCode, role: p.role, categories: p.categories || [p.role],
       basePrice: p.basePrice, priceSource: p.priceSource || null, bowlingStyle: p.bowlingStyle || null, stats: p.stats || null,
-      firstSeason: p.firstSeason || null, statSeason: p.statSeason || null, teams: p.teams || null
+      firstSeason: p.firstSeason || null, statSeason: p.statSeason || null, teams: p.teams || null,
+      lotCategory: (this.lotCategory && this.lotCategory[p.id]) || null
     };
   }
 

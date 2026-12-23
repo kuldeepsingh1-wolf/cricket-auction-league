@@ -532,7 +532,7 @@
       const [c1] = COUNTRY[p.countryCode] || ['#19d46f'];
       stage = `<div class="stage-main">
         <div class="card player-card ${enter ? 'enter' : ''}" style="--glow:${c1}66">
-          <div class="bid-label">Lot #${lot.n} · on the block</div>
+          <div class="bid-label">Lot #${lot.n} of ${r.pool.length} · ${esc(({ top: 'Top Players', emerging: 'Emerging Players', uncapped: 'Uncapped Players', indian: 'Indian Players', regular: 'Regular Players' })[p.lotCategory] || 'on the block')}</div>
           <div class="avatar-wrap"><div class="ring"></div>${avatar(p)}</div>
           <div class="pname">${esc(p.name)}</div>
           <div class="chips"><span class="chip">${esc(p.country)}</span><span class="chip role-${esc(p.role)}">${esc(p.role)}</span>${(p.categories || []).filter(c => c !== p.role).map(c => `<span class="chip">${esc(c)}</span>`).join('')}</div>
@@ -674,7 +674,7 @@
         ${inn ? `<span class="score">${inn.runs}/${inn.wkts}<small>(${overs(inn.balls)})</small></span>` : '<span class="muted">-</span>'}</div>`;
     };
     return `<div class="card fixture ${isNew ? 'fx-new' : ''}"><div class="head"><span>${f.label ? '<b class="gold">' + esc(f.label) + '</b>' : 'Match ' + esc(f.id.slice(1))}</span><span>${res ? 'Result' : (f.home && f.away ? 'Up next' : 'Waiting')}</span></div>
-      ${line(f.home, res && res.innings[0])}${line(f.away, res && res.innings[1])}
+      ${line(f.home, res && res.innings.find(i => i.teamId === f.home))}${line(f.away, res && res.innings.find(i => i.teamId === f.away))}
       ${res ? `<div class="fx-summary">${esc(res.summary)}</div>
         ${res.potm ? `<div class="fx-perf">🏅 Player of the Match: <b>${esc(res.potm.name)}</b></div>` : ''}
         ${f.matchId ? `<div class="row" style="margin-top:6px"><button class="btn small gold" data-act="watch" data-id="${f.matchId}">▶ Watch</button><button class="btn small ghost" data-act="watch" data-id="${f.matchId}" data-v="card">📋 Scorecard</button></div>` : ''}

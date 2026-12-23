@@ -119,6 +119,11 @@ const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
  * @param {object} cfg { home:{id,name,xi:[player]}, away:{...}, conditions:{pitch,weather,venue},
  *                       toss:{winner, decision:'bat'|'bowl'}, seed, strategy:{[teamId]:{bat,bowl}} }
  */
+/** Who won on runs? The side batting second wins only by passing the target; equal totals are a tie. */
+function compareInnings(firstRuns, secondRuns) {
+  return secondRuns > firstRuns ? 'chaser' : secondRuns < firstRuns ? 'setter' : 'tie';
+}
+
 function simulateMatch(cfg) {
   const seed = cfg.seed >>> 0;
   const rng = mulberry32(seed);
@@ -371,4 +376,4 @@ function simulateMatch(cfg) {
   };
 }
 
-module.exports = { simulateMatch, autoXI, battingOrder, PITCHES, WEATHERS, STRATS, canBowl, mulberry32 };
+module.exports = { simulateMatch, compareInnings, autoXI, battingOrder, PITCHES, WEATHERS, STRATS, canBowl, mulberry32 };

@@ -10,7 +10,7 @@ module.exports = {
   PLAYER_SOURCE: 'ipl',   // 'ipl' = real IPL data (data/ipl-players.json); 'legacy' = old fictional ratings
   BUDGET: 10000,          // Rs 100 crore
   INCREMENT: 25,          // fixed bid increment: Rs 25 lakh
-  FIRST_TIMER_MS: 15000,  // time on the clock when a player comes up
+  FIRST_TIMER_MS: 10000,  // time on the clock when a player comes up
   BID_TIMER_MS: 10000,    // clock resets to this after every valid bid
   MAX_SQUAD: 15,
   MIN_SQUAD: 11,          // a purse reserve is enforced so every team can reach this
