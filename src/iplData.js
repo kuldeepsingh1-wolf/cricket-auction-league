@@ -79,7 +79,12 @@ const LEGENDS = 'legends';
 
 function buildPool(season = LATEST) {
   if (season === LEGENDS) return buildLegends();
-  return buildSeason(season);
+  const list = buildSeason(season);
+  // household names who did not play that season (e.g. MS Dhoni) are always auctionable at their peak season
+  const have = new Set(list.map(p => p.name));
+  let nextId = list.reduce((m, p) => Math.max(m, p.id), 0);
+  buildLegends().filter(p => ICONS.has(p.name) && !have.has(p.name)).forEach(p => { p.id = ++nextId; list.push(p); });
+  return list;
 }
 
 function buildSeason(season, only) {
@@ -185,6 +190,7 @@ const leagueVenue = (() => {
 })();
 
 module.exports = {
+  ICONS,
   buildPool, LEGENDS, seasons, LATEST, venues, leagueVenue, league: RAW.league, source: RAW.source, matchesUsed: RAW.matchesUsed,
   attribution: 'Ball-by-ball data: Cricsheet.org, ODC-By 1.0 licence.', COUNTRY_NAMES
 };

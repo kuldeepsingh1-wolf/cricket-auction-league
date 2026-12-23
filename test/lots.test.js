@@ -29,7 +29,7 @@ for (const season of [ipl.LATEST, ipl.LEGENDS]) {
   Object.values(cats).forEach(c => { count[c] = (count[c] || 0) + 1; });
   (season === ipl.LATEST ? lots.CATEGORIES : lots.CATEGORIES.filter(c => c !== 'uncapped')).forEach(c => assert(count[c] > 0, `${season}: category ${c} exists`)); // legends pool is all stars: no uncapped
   const topIds = pool.filter(p => cats[p.id] === 'top');
-  const worstTop = Math.min(...topIds.map(p => p.impact));
+  const worstTop = Math.min(...topIds.filter(p => !ipl.ICONS.has(p.name)).map(p => p.impact));
   const bestOther = Math.max(...pool.filter(p => cats[p.id] !== 'top').map(p => p.impact));
   assert(worstTop >= bestOther, 'top category really holds the highest-rated players');
 
@@ -41,7 +41,7 @@ for (const season of [ipl.LATEST, ipl.LEGENDS]) {
       assert.strictEqual(new Set(lot.map(p => p.id)).size, lot.length, 'no duplicate players');
       // elite players are never missed: the best `top` players that fit the lot are all in it
       const lotTop = lot.filter(p => cats[p.id] === 'top');
-      const bestTop = [...topIds].sort((a, b) => b.impact - a.impact).slice(0, lotTop.length).map(p => p.id);
+      const bestTop = [...topIds].sort((a, b) => (ipl.ICONS.has(b.name) - ipl.ICONS.has(a.name)) || b.impact - a.impact).slice(0, lotTop.length).map(p => p.id);
       assert.deepStrictEqual(lotTop.map(p => p.id).sort(), bestTop.sort(), 'best top players selected first');
       assert(lotTop.length >= Math.min(topIds.length, Math.floor(size * 0.2)), 'top players get real visibility');
       const have = new Set(lot.map(p => cats[p.id]));
@@ -62,6 +62,19 @@ for (const season of [ipl.LATEST, ipl.LEGENDS]) {
   }
   ok(`${season}: categories ${JSON.stringify(count)}, sizes/rotation/top coverage hold for 4,5,8,10 teams`);
 }
+
+/* ---------- icons (MS Dhoni etc.) are in every season's pool and every lot ---------- */
+for (const season of [...ipl.seasons, ipl.LEGENDS]) {
+  const pool = ipl.buildPool(season);
+  assert(pool.some(p => p.name === 'MS Dhoni'), season + ': MS Dhoni in pool');
+  assert.strictEqual(new Set(pool.map(p => p.id)).size, pool.length, season + ': unique ids');
+  assert.strictEqual(pool.filter(p => p.name === 'MS Dhoni').length, 1, 'no duplicate Dhoni');
+  for (const teams of [2, 4, 8]) {
+    const lot = lots.selectLot(pool, lots.lotSizeFor(teams, { minSquad: 11, poolSize: pool.length }));
+    ipl.ICONS.forEach(n => { if (pool.some(p => p.name === n)) assert(lot.some(p => p.name === n), season + '/' + teams + ' teams: ' + n + ' in lot'); });
+  }
+}
+ok('icons (MS Dhoni, Gayle, AB de Villiers...) present in every pool and every lot, no duplicates');
 
 /* ---------- 3. timer config ---------- */
 assert.strictEqual(config.FIRST_TIMER_MS, 10000, 'first timer = 10s');

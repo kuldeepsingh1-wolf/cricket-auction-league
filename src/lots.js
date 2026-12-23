@@ -20,6 +20,7 @@ const LABELS = { top: 'Top Player', emerging: 'Emerging', uncapped: 'Uncapped', 
 const SHARE = { top: 0.25, emerging: 0.2, uncapped: 0.15, indian: 0.25, regular: 0.15 };
 const UNCAPPED_MAX_MATCHES = 30;
 
+const { ICONS } = require('./iplData');
 const defaultRand = n => crypto.randomInt(n);
 function shuffle(arr, rand = defaultRand) {
   const a = [...arr];
@@ -43,7 +44,7 @@ function categorize(pool) {
   const cat = {};
   pool.forEach(p => {
     const career = p.stats && p.stats.career ? p.stats.career.matches : null;
-    if (top.has(p.id)) cat[p.id] = 'top';
+    if (top.has(p.id) || ICONS.has(p.name)) cat[p.id] = 'top';        // icons (Dhoni, Gayle...) are always elite
     else if (isIndian(p) && career !== null && career <= UNCAPPED_MAX_MATCHES) cat[p.id] = 'uncapped';
     else if ((p.categories || []).includes('Emerging')) cat[p.id] = 'emerging';
     else if (isIndian(p)) cat[p.id] = 'indian';
@@ -60,7 +61,7 @@ function selectLot(pool, size, rand = defaultRand, cat = categorize(pool)) {
   if (size >= pool.length) return [...pool];
   const groups = Object.fromEntries(CATEGORIES.map(c => [c, []]));
   pool.forEach(p => groups[cat[p.id]].push(p));
-  groups.top.sort((a, b) => score(b) - score(a));
+  groups.top.sort((a, b) => (ICONS.has(b.name) - ICONS.has(a.name)) || score(b) - score(a));   // icons are never cut
   CATEGORIES.filter(c => c !== 'top').forEach(c => { groups[c] = shuffle(groups[c], rand); });
 
   const take = Object.fromEntries(CATEGORIES.map(c => [c, Math.min(groups[c].length, Math.round(size * SHARE[c]))]));
