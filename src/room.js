@@ -2,8 +2,11 @@
 
 const crypto = require('crypto');
 const BASE_CONFIG = require('./config');
-const { buildPool, ROLES } = require('./players');
+const { buildPool: legacyPool, ROLES } = require('./players');
+const ipl = require('./iplData');
 const T = require('./tournament');
+const { Hub } = require('./matches');
+const SC = require('../public/scorecard');
 
 const fail = error => ({ ok: false, error });
 const shuffle = arr => {
@@ -21,6 +24,15 @@ function cleanName(raw) {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+function cleanProfile(raw = {}, prev = {}) {
+  const owner = cleanName(raw.owner != null ? raw.owner : prev.owner || '').slice(0, 24);
+  const primary = HEX.test(raw.primary) ? raw.primary : (prev.primary || '#19d46f');
+  const secondary = HEX.test(raw.secondary) ? raw.secondary : (prev.secondary || '#f6c744');
+  return { owner, primary, secondary };
+}
+const LOGO_RE = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/;
 
 function formatMoney(lakh) {
   if (lakh >= 100) {
@@ -56,6 +68,11 @@ class Room {
     this.timer = null;
     this.hostTimer = null;
     this._seq = 0;
+    this.settings = { budget: this.config.BUDGET, season: ipl.LATEST };
+    this.poolStatic = [];
+    this.poolVersion = 0;
+    this.persist = null; // {saveMatch, saveAuction} injected by the server
+    this.hub = new Hub(this);
     // Wired up by the socket layer
     this.notify = () => {};
     this.emit = () => {};
@@ -89,7 +106,7 @@ class Room {
 
   /* ------------------------------- lobby -------------------------------- */
 
-  addPlayer(rawTeam) {
+  addPlayer(rawTeam, profile = {}) {
     if (this.phase !== 'lobby') return fail('The auction has already started.');
     if (this.players.length >= this.config.MAX_PLAYERS) return fail('This room is full.');
     const team = cleanName(rawTeam);
@@ -104,8 +121,11 @@ class Room {
       socketId: null,
       connected: false,
       ready: false,
-      purse: this.config.BUDGET,
-      squad: []
+      purse: this.settings.budget,
+      squad: [],
+      ...cleanProfile(profile),
+      logo: null,
+      logoV: 0
     };
     this.players.push(player);
     if (!this.hostId) { this.hostId = player.id; player.ready = true; }
@@ -144,6 +164,50 @@ class Room {
     const p = this.getPlayer(pid);
     if (!p) return fail('Player not found.');
     p.ready = this.isHost(pid) ? true : !!ready;
+    this.touch();
+    this.notify();
+    return { ok: true };
+  }
+
+  setProfile(pid, profile = {}) {
+    if (this.phase !== 'lobby') return fail('Franchise details can only be changed in the lobby.');
+    const p = this.getPlayer(pid);
+    if (!p) return fail('Player not found.');
+    if (profile.team !== undefined) {
+      const team = cleanName(profile.team);
+      if (team.length < 2 || team.length > 20) return fail('Team name must be 2-20 characters.');
+      if (this.players.some(x => x.id !== pid && x.team.toLowerCase() === team.toLowerCase())) return fail('That team name is already taken in this room.');
+      p.team = team;
+    }
+    Object.assign(p, cleanProfile(profile, p));
+    if (profile.logo === null || profile.logo === '') { p.logo = null; p.logoV++; }
+    else if (profile.logo) {
+      const m = LOGO_RE.exec(String(profile.logo));
+      if (!m) return fail('Logo must be a PNG, JPEG or WebP image.');
+      const buf = Buffer.from(m[2], 'base64');
+      if (buf.length > 120 * 1024) return fail('Logo is too large (max 120 KB).');
+      p.logo = { mime: m[1], buf };
+      p.logoV++;
+    }
+    this.touch();
+    this.notify();
+    return { ok: true };
+  }
+
+  setSettings(pid, { budget, season } = {}) {
+    const err = this.requireHost(pid);
+    if (err) return err;
+    if (this.phase !== 'lobby') return fail('Settings can only be changed in the lobby.');
+    if (budget !== undefined) {
+      const b = Math.round(Number(budget));
+      if (!Number.isFinite(b) || b < 3000 || b > 30000 || b % 100) return fail('Budget must be between Rs 30 Cr and Rs 300 Cr.');
+      this.settings.budget = b;
+      this.players.forEach(p => { p.purse = b; });
+    }
+    if (season !== undefined) {
+      if (!ipl.seasons.includes(String(season))) return fail('Unknown season.');
+      this.settings.season = String(season);
+    }
     this.touch();
     this.notify();
     return { ok: true };
@@ -196,16 +260,20 @@ class Room {
     const offline = this.players.filter(p => !p.connected).map(p => p.team);
     if (offline.length) return fail(`These teams are offline: ${offline.join(', ')}.`);
 
-    this.pool = buildPool();
+    this.pool = this.config.PLAYER_SOURCE === 'legacy'
+      ? legacyPool()
+      : ipl.buildPool(this.settings.season).map(p => ({ ...p, status: 'available', price: 0, teamId: null }));
     if (this.config.POOL_SIZE > 0) this.pool = shuffle(this.pool).slice(0, this.config.POOL_SIZE);
+    this.poolStatic = this.pool.map(p => this.staticPlayer(p));
+    this.poolVersion++;
     this.queue = shuffle(this.pool.map(p => p.id));
-    this.players.forEach(p => { p.purse = this.config.BUDGET; p.squad = []; });
+    this.players.forEach(p => { p.purse = this.settings.budget; p.squad = []; });
     this.history = [];
     this.lot = null;
     this.lastResult = null;
     this.lotCounter = 0;
     this.phase = 'auction';
-    this.log('info', `The auction has begun! ${this.pool.length} players, ${formatMoney(this.config.BUDGET)} purse each.`);
+    this.log('info', `The auction has begun! ${this.pool.length} players (IPL ${this.settings.season} data), ${formatMoney(this.settings.budget)} purse each.`);
     this.emit({ type: 'auction_start' });
     this.touch();
     this.notify();
@@ -330,6 +398,18 @@ class Room {
   completeAuction() {
     clearTimeout(this.timer);
     this.phase = 'auction_done';
+    if (this.persist && this.persist.saveAuction) {
+      try {
+        this.persist.saveAuction({
+          room: this.code, season: this.settings.season, budget: this.settings.budget,
+          franchises: this.players.map(p => ({ team: p.team, owner: p.owner, primary: p.primary, secondary: p.secondary })),
+          sales: this.pool.filter(p => p.status !== 'available').map(p => ({
+            cricsheetId: p.cricsheetId || String(p.id), name: p.name, franchise: p.teamId ? this.getPlayer(p.teamId).team : null,
+            owner: p.teamId ? this.getPlayer(p.teamId).owner : null, price: p.price, result: p.status
+          }))
+        });
+      } catch (e) { console.error('saveAuction failed', e); }
+    }
     this.log('info', 'The auction is complete! Check out the squads.');
     this.emit({ type: 'auction_done' });
   }
@@ -385,13 +465,23 @@ class Room {
     const f = t.fixtures.find(x => !x.result);
     if (!f) return null;
     const a = this.getPlayer(f.home), b = this.getPlayer(f.away);
-    f.result = T.simulateMatch(
-      { id: a.id, name: a.team, squad: this.squadOf(a) },
-      { id: b.id, name: b.team, squad: this.squadOf(b) }
-    );
-    const [i1, i2] = f.result.innings;
-    this.log('match',
-      `${a.team} ${i1.runs}/${i1.wkts} vs ${b.team} ${i2.runs}/${i2.wkts} - ${f.result.summary}`);
+    const res = this.hub.playMatch({ kind: 'league', homeId: a.id, awayId: b.id });
+    const rec = res.record;
+    const inns = res.sim.result.innings.map(i => ({
+      teamId: i.team, runs: i.runs, wkts: i.wkts, balls: i.balls, nrrBalls: i.wkts >= 10 ? 120 : i.balls
+    }));
+    const reg = res.scorecard.filter(i => !i.superOver);
+    const best = reg.flatMap(inn => inn.batters.map(x => ({ ...x, team: inn.battingTeam }))).sort((x, y) => y.runs - x.runs)[0];
+    const bowl = reg.flatMap(inn => inn.bowlers.map(x => ({ ...x, team: inn.bowlingTeam }))).sort((x, y) => y.wkts - x.wkts || x.runs - y.runs)[0];
+    f.matchId = rec.id;
+    f.result = {
+      innings: inns, winner: res.sim.result.winner, loser: res.sim.result.loser, summary: res.sim.result.summary, superOver: res.sim.result.superOver,
+      topScorer: best && { name: best.name, runs: best.runs, teamId: best.team },
+      topBowler: bowl && { name: bowl.name, wkts: bowl.wkts, runs: bowl.runs, teamId: bowl.team },
+      potm: rec.potm && { name: rec.potm.name, teamId: rec.potm.team }
+    };
+    const [i1, i2] = inns;
+    this.log('match', `${a.team} ${i1.runs}/${i1.wkts} vs ${b.team} ${i2.runs}/${i2.wkts} - ${f.result.summary}`);
     this.emit({ type: 'match', fixtureId: f.id, winner: f.result.winner });
     if (t.fixtures.every(x => x.result)) this.finishTournament();
     return f;
@@ -440,7 +530,9 @@ class Room {
     this.lastResult = null;
     this.history = [];
     this.tournament = null;
-    this.players.forEach(p => { p.purse = this.config.BUDGET; p.squad = []; p.ready = this.isHost(p.id); });
+    this.players.forEach(p => { p.purse = this.settings.budget; p.squad = []; p.ready = this.isHost(p.id); });
+    this.hub.destroy();
+    this.hub.items = [];
     this.log('info', 'New game! Back in the lobby.');
     this.touch();
     this.notify();
@@ -449,6 +541,15 @@ class Room {
 
   /* -------------------------------- state ------------------------------- */
 
+  /** Heavy per-player data (stats, categories) is served once over HTTP, not on every state push. */
+  staticPlayer(p) {
+    return {
+      id: p.id, name: p.name, country: p.country, countryCode: p.countryCode, role: p.role, categories: p.categories || [p.role],
+      basePrice: p.basePrice, priceSource: p.priceSource || null, bowlingStyle: p.bowlingStyle || null, stats: p.stats || null,
+      firstSeason: p.firstSeason || null, teams: p.teams || null
+    };
+  }
+
   publicTeam(p) {
     return {
       id: p.id,
@@ -456,7 +557,8 @@ class Room {
       connected: p.connected,
       ready: p.ready,
       purse: p.purse,
-      spent: this.config.BUDGET - p.purse,
+      spent: this.settings.budget - p.purse,
+      owner: p.owner, primary: p.primary, secondary: p.secondary, logoV: p.logo ? p.logoV : 0,
       squad: p.squad,
       roles: this.roleCounts(p)
     };
@@ -473,14 +575,14 @@ class Room {
       you: pid,
       serverNow: Date.now(),
       rules: {
-        minPlayers: c.MIN_PLAYERS, maxPlayers: c.MAX_PLAYERS, budget: c.BUDGET, increment: c.INCREMENT,
+        minPlayers: c.MIN_PLAYERS, maxPlayers: c.MAX_PLAYERS, budget: this.settings.budget, increment: c.INCREMENT,
         maxSquad: c.MAX_SQUAD, minSquad: c.MIN_SQUAD, firstTimer: c.FIRST_TIMER_MS, bidTimer: c.BID_TIMER_MS
       },
       teams: this.players.map(p => this.publicTeam(p)),
-      pool: this.pool.map(p => ({
-        id: p.id, name: p.name, country: p.country, countryCode: p.countryCode, role: p.role,
-        basePrice: p.basePrice, status: p.status, price: p.price, teamId: p.teamId
-      })),
+      settings: { ...this.settings, seasons: ipl.seasons, source: c.PLAYER_SOURCE },
+      poolVersion: this.poolVersion,
+      pool: this.pool.map(p => [p.id, p.status, p.price, p.teamId]),
+      matches: this.hub.state(),
       lot: this.lot && {
         n: this.lot.n, playerId: this.lot.playerId, bid: this.lot.bid, bidderId: this.lot.bidderId,
         nextBid: this.lot.nextBid, endsAt: this.lot.endsAt, window: this.lot.window
@@ -509,6 +611,7 @@ class Room {
   }
 
   destroy() {
+    this.hub.destroy();
     clearTimeout(this.timer);
     clearTimeout(this.hostTimer);
   }

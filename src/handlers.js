@@ -33,7 +33,23 @@ function limiter(max, windowMs) {
   };
 }
 
-function register(io, store, roomConfig = {}) {
+function iceServers(playerId) {
+  const list = [{ urls: (process.env.STUN_URLS || 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302').split(',') }];
+  const turn = (process.env.TURN_URLS || '').split(',').filter(Boolean);
+  if (turn.length) {
+    if (process.env.TURN_SECRET) {
+      // time-limited credentials (coturn "use-auth-secret"): secret never leaves the server
+      const username = `${Math.floor(Date.now() / 1000) + 6 * 3600}:${playerId}`;
+      const credential = crypto.createHmac('sha1', process.env.TURN_SECRET).update(username).digest('base64');
+      list.push({ urls: turn, username, credential });
+    } else if (process.env.TURN_USERNAME) {
+      list.push({ urls: turn, username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL });
+    }
+  }
+  return list;
+}
+
+function register(io, store, roomConfig = {}, persist = null) {
   function wire(room) {
     room.notify = () => {
       room.players.forEach(p => {
@@ -86,11 +102,13 @@ function register(io, store, roomConfig = {}) {
       return fn(c.room, c.player);
     };
 
-    on('room:create', ({ team }) => {
+    on('room:create', payload => {
+      const { team } = payload;
       if (ctx()) return { ok: false, error: 'You are already in a room.' };
       const room = new Room(makeCode(store), roomConfig);
+      room.persist = persist;
       wire(room);
-      const res = room.addPlayer(team);
+      const res = room.addPlayer(team, payload);
       if (!res.ok) { room.destroy(); return res; }
       store.set(room.code, room);
       bind(socket, room, res.player);
@@ -98,11 +116,12 @@ function register(io, store, roomConfig = {}) {
       return { ok: true, code: room.code, token: res.player.token, playerId: res.player.id };
     });
 
-    on('room:join', ({ code, team }) => {
+    on('room:join', payload => {
+      const { code, team } = payload;
       if (ctx()) return { ok: false, error: 'You are already in a room.' };
       const room = store.get(normCode(code));
       if (!room) return { ok: false, error: 'Room not found. Check the code and try again.' };
-      const res = room.addPlayer(team);
+      const res = room.addPlayer(team, payload);
       if (!res.ok) return res;
       bind(socket, room, res.player);
       room.notify();
@@ -151,7 +170,55 @@ function register(io, store, roomConfig = {}) {
     on('tournament:all', act((room, p) => room.playAll(p.id)));
     on('room:rematch', act((room, p) => room.rematch(p.id)));
 
+    on('room:profile', payload => act((room, p) => room.setProfile(p.id, payload))());
+    on('room:settings', payload => act((room, p) => room.setSettings(p.id, payload))());
+
+    // ---- match invitations ----
+    on('match:invite', payload => act((room, p) => room.hub.invite(p.id, payload))());
+    on('match:respond', ({ id, accept }) => act((room, p) => room.hub.respond(p.id, String(id), !!accept))());
+    on('match:cancel', ({ id }) => act((room, p) => room.hub.cancel(p.id, String(id)))());
+    on('match:xi', payload => act((room, p) => room.hub.setXI(p.id, String(payload.id), payload))());
+    on('match:toss', ({ id, decision }) => act((room, p) => room.hub.chooseToss(p.id, String(id), decision))());
+    on('match:suggest', () => act((room, p) => ({ ok: true, xi: room.hub.suggestedXI(p.id) }))());
+
+    // ---- voice chat (WebRTC mesh; this server only relays signalling) ----
+    const voiceRoster = room => [...(room.voice || new Map()).entries()].map(([id, v]) => ({ id, muted: v.muted }));
+    const pushRoster = room => io.to(room.code).emit('voice:roster', voiceRoster(room));
+    const leaveVoice = (room, pid) => {
+      if (room.voice && room.voice.delete(pid)) {
+        io.to(room.code).emit('voice:left', { id: pid });
+        pushRoster(room);
+      }
+    };
+    socket.voiceLeave = leaveVoice;
+    on('voice:join', () => act((room, p) => {
+      room.voice = room.voice || new Map();
+      const peers = voiceRoster(room).filter(x => x.id !== p.id);
+      room.voice.set(p.id, { muted: false, socketId: socket.id });
+      pushRoster(room);
+      return { ok: true, iceServers: iceServers(p.id), peers };
+    })());
+    on('voice:leave', () => act((room, p) => { leaveVoice(room, p.id); return { ok: true }; })());
+    on('voice:mute', ({ muted }) => act((room, p) => {
+      const v = room.voice && room.voice.get(p.id);
+      if (!v) return { ok: false, error: 'Join voice chat first.' };
+      v.muted = !!muted; pushRoster(room); return { ok: true };
+    })());
+    on('voice:speaking', ({ speaking }) => act((room, p) => {
+      if (room.voice && room.voice.has(p.id)) socket.to(room.code).emit('voice:speaking', { id: p.id, speaking: !!speaking });
+      return { ok: true };
+    })());
+    on('voice:signal', ({ to, data }) => act((room, p) => {
+      const target = room.voice && room.voice.get(String(to));
+      if (!target || !room.voice.has(p.id)) return { ok: false, error: 'Peer is not in voice chat.' };
+      if (!data || typeof data !== 'object' || JSON.stringify(data).length > 20000) return { ok: false, error: 'Bad signal.' };
+      io.to(target.socketId).emit('voice:signal', { from: p.id, data: { description: data.description, candidate: data.candidate } });
+      return { ok: true };
+    })());
+
     socket.on('disconnect', () => {
+      const c0 = ctx();
+      if (c0 && c0.room.voice && c0.room.voice.get(c0.player.id) && c0.room.voice.get(c0.player.id).socketId === socket.id) leaveVoice(c0.room, c0.player.id);
       const c = ctx();
       if (c) c.room.setConnection(c.player.id, socket.id, false);
     });

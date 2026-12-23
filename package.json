@@ -6,13 +6,14 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node test/flow.test.js"
+    "test": "node test/flow.test.js && node test/engine.test.js && node test/matches.test.js"
   },
   "engines": {
     "node": ">=18"
   },
   "license": "MIT",
   "dependencies": {
+    "better-sqlite3": "^13.2.0",
     "express": "^4.19.2",
     "socket.io": "^4.7.5"
   },

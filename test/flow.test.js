@@ -97,36 +97,50 @@ async function runAuction(clients, { bidRounds = 2 } = {}) {
   const fast = { FIRST_TIMER_MS: 400, BID_TIMER_MS: 250, POOL_SIZE: 12, MIN_SQUAD: 2, MAX_SQUAD: 6, BUDGET: 3000 };
   const { srv, url } = await boot(fast);
 
-  await test('room validation: names, capacity, codes', async () => {
-    const [a, b, c, d, e] = ['A1', 'B1', 'C1', 'D1', 'E1'].map(n => makeClient(url, n));
-    await Promise.all([a, b, c, d, e].map(x => x.connected));
+  await test('room validation: names, capacity (2-8), codes, franchise profile', async () => {
+    const cs = ['A1', 'B1', 'C1', 'D1', 'E1', 'F1', 'G1', 'H1', 'I1'].map(n => makeClient(url, n));
+    await Promise.all(cs.map(x => x.connected));
+    const [a] = cs;
     assert.strictEqual((await a.call('room:create', { team: 'x' })).ok, false, 'short name rejected');
-    const r = await a.call('room:create', { team: 'Alpha' });
+    const r = await a.call('room:create', { team: 'Alpha', owner: 'Asha', primary: '#112233', secondary: 'nothex' });
     assert(r.ok && /^[A-Z0-9]{5}$/.test(r.code));
-    assert.strictEqual((await b.call('room:join', { code: 'ZZZZZ', team: 'Bee' })).ok, false, 'bad code');
-    assert.strictEqual((await b.call('room:join', { code: r.code, team: 'alpha' })).ok, false, 'duplicate team name');
-    assert((await b.call('room:join', { code: r.code.toLowerCase(), team: 'Bee' })).ok, 'lowercase code works');
-    assert((await c.call('room:join', { code: r.code, team: 'Cee' })).ok);
-    assert((await d.call('room:join', { code: r.code, team: 'Dee' })).ok);
-    const full = await e.call('room:join', { code: r.code, team: 'Eee' });
+    assert.strictEqual((await cs[1].call('room:join', { code: 'ZZZZZ', team: 'Bee' })).ok, false, 'bad code');
+    assert.strictEqual((await cs[1].call('room:join', { code: r.code, team: 'alpha' })).ok, false, 'duplicate team name');
+    assert((await cs[1].call('room:join', { code: r.code.toLowerCase(), team: 'Bee' })).ok, 'lowercase code works');
+    for (let i = 2; i < 8; i++) assert((await cs[i].call('room:join', { code: r.code, team: 'Team' + i })).ok, 'player ' + (i + 1));
+    const full = await cs[8].call('room:join', { code: r.code, team: 'Nine' });
     assert.strictEqual(full.ok, false);
     assert(/full/i.test(full.error));
-    [a, b, c, d, e].forEach(x => x.socket.close());
+    await until(() => a.state && a.state.teams.length === 8, '8 teams');
+    const me = a.state.teams[0];
+    assert.strictEqual(me.owner, 'Asha'); assert.strictEqual(me.primary, '#112233'); assert.strictEqual(me.secondary, '#f6c744', 'bad colour falls back');
+    // profile edit + logo validation
+    assert((await a.call('room:profile', { owner: 'Asha K', primary: '#abcdef' })).ok);
+    assert.strictEqual((await a.call('room:profile', { logo: 'data:text/html;base64,AAAA' })).ok, false, 'non-image logo rejected');
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    assert((await a.call('room:profile', { logo: png })).ok);
+    await until(() => a.state.teams[0].logoV === 1, 'logo version');
+    const lg = await fetch(`${url}/api/logo/${r.code}/${me.id}`);
+    assert.strictEqual(lg.status, 200); assert.strictEqual(lg.headers.get('content-type'), 'image/png');
+    // host settings
+    assert.strictEqual((await cs[1].call('room:settings', { budget: 5000 })).ok, false, 'only host changes settings');
+    assert.strictEqual((await a.call('room:settings', { budget: 100 })).ok, false, 'budget range enforced');
+    assert((await a.call('room:settings', { budget: 5000, season: '2024' })).ok);
+    await until(() => a.state.settings.budget === 5000 && a.state.teams[3].purse === 5000, 'budget applied');
+    cs.forEach(x => x.socket.close());
   });
 
-  await test('lobby rules: need 3 ready & connected teams, only host starts', async () => {
-    const [h, p2, p3] = await makeRoom(url, ['Host', 'Two', 'Three'].slice(0, 2));
-    assert.strictEqual((await h.call('auction:start')).ok, false, 'needs 3 teams');
-    const c3 = makeClient(url, 'Three');
-    await c3.connected;
-    const r = await c3.call('room:join', { code: h.code, team: 'Three' });
-    assert(r.ok);
-    const rr = await h.call('auction:start');
-    assert.strictEqual(rr.ok, false, 'third team not ready');
+  await test('lobby rules: need 2+ ready & connected teams, only host starts', async () => {
+    const solo = makeClient(url, 'Solo'); await solo.connected;
+    const rs = await solo.call('room:create', { team: 'Solo' });
+    assert.strictEqual((await solo.call('auction:start')).ok, false, 'needs at least 2 teams');
+    const p2 = makeClient(url, 'Two'); await p2.connected;
+    assert((await p2.call('room:join', { code: rs.code, team: 'Two' })).ok);
+    assert.strictEqual((await solo.call('auction:start')).ok, false, 'second team not ready');
     assert.strictEqual((await p2.call('auction:start')).ok, false, 'non-host cannot start');
-    await c3.call('player:ready', { ready: true });
-    assert((await h.call('auction:start')).ok, 'start once everyone ready');
-    [h, p2, p3, c3].forEach(x => x && x.socket.close());
+    await p2.call('player:ready', { ready: true });
+    assert((await solo.call('auction:start')).ok, 'start once everyone ready');
+    solo.socket.close(); p2.socket.close();
   });
 
   await test('3-player game: auction -> tournament -> champion', async () => {
@@ -143,12 +157,12 @@ async function runAuction(clients, { bidRounds = 2 } = {}) {
       assert(t.purse >= 0, 'purse never negative');
       assert(t.squad.length <= 6, 'squad cap');
       t.squad.forEach(id => { assert(!seen.has(id), 'player bought twice'); seen.add(id); });
-      const spent = t.squad.reduce((a, id) => a + s.pool.find(p => p.id === id).price, 0);
+      const spent = t.squad.reduce((a, id) => a + s.pool.find(p => p[0] === id)[2], 0);
       assert.strictEqual(spent, t.spent, 'spent matches squad prices');
       spentTotal += spent;
     });
     assert(spentTotal > 0 && seen.size > 0, 'something was sold');
-    s.pool.forEach(p => assert(['sold', 'unsold', 'available'].includes(p.status)));
+    s.pool.forEach(p => assert(['sold', 'unsold', 'available'].includes(p[1])));
     assert(s.history.length >= seen.size);
 
     assert.strictEqual((await clients[1].call('tournament:start')).ok, false, 'non-host cannot start tournament');

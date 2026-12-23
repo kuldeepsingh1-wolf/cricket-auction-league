@@ -1,0 +1,23 @@
+{
+  "_note": "Facts the ball-by-ball data does not contain. Hand-curated reference data - NOT computed. Players not listed under nationality are treated as India. Bowling style is only set for bowlers whose style is well known; others stay 'Bowler'. Please review and correct as needed. Auction prices are intentionally NOT included: add verified figures via the historical_auctions table.",
+  "overseas": {
+    "MM Ali": "ENG", "SO Hetmyer": "WIN", "Rashid Khan": "AFG", "AD Russell": "WIN", "SP Narine": "WIN", "LH Ferguson": "NZL",
+    "K Rabada": "RSA", "TA Boult": "NZL", "Q de Kock": "RSA", "N Pooran": "WIN", "JC Buttler": "ENG", "JC Archer": "ENG",
+    "DA Miller": "RSA", "MJ Santner": "NZL", "MP Stoinis": "AUS", "F du Plessis": "RSA", "LS Livingstone": "ENG", "H Klaasen": "RSA",
+    "SE Rutherford": "WIN", "L Ngidi": "RSA", "GJ Maxwell": "AUS", "PJ Cummins": "AUS", "JO Holder": "WIN", "JR Hazlewood": "AUS",
+    "MR Marsh": "AUS", "M Jansen": "RSA", "KA Jamieson": "NZL", "PWH de Silva": "SRI", "GD Phillips": "NZL", "AK Markram": "RSA",
+    "TH David": "AUS", "DP Conway": "NZL", "R Powell": "WIN", "PVD Chameera": "SRI", "R Shepherd": "WIN", "D Brevis": "RSA",
+    "M Theekshana": "SRI", "T Stubbs": "RSA", "M Pathirana": "SRI", "C Green": "AUS", "Noor Ahmad": "AFG", "PD Salt": "ENG",
+    "AJ Hosein": "WIN", "MD Shanaka": "SRI", "R Ravindra": "NZL", "MA Starc": "AUS", "N Burger": "RSA", "Azmatullah Omarzai": "AFG",
+    "SH Johnson": "AUS", "TM Head": "AUS", "WG Jacks": "ENG", "J Fraser-McGurk": "AUS", "D Ferreira": "RSA", "RD Rickelton": "RSA",
+    "J Overton": "ENG", "E Malinga": "SRI", "JP Inglis": "AUS", "XC Bartlett": "AUS", "C Bosch": "RSA", "JG Bethell": "ENG",
+    "JA Duffy": "NZL", "FH Allen": "NZL", "AM Ghazanfar": "AFG", "C Connolly": "AUS", "P Nissanka": "SRI", "DJ Willey": "ENG",
+    "MA Wood": "ENG", "S Curran": "ENG", "SM Curran": "ENG", "JM Bairstow": "ENG", "DA Warner": "AUS", "Mustafizur Rahman": "BAN",
+    "Mujeeb Ur Rahman": "AFG", "T Natarajan": "IND"
+  },
+  "bowlingStyle": {
+    "spin": ["YS Chahal", "RA Jadeja", "Rashid Khan", "SP Narine", "Kuldeep Yadav", "AR Patel", "R Ashwin", "CV Varun", "MJ Santner", "KV Sharma", "Harpreet Brar", "Washington Sundar", "Ravi Bishnoi", "Noor Ahmad", "AJ Hosein", "R Sai Kishore", "M Theekshana", "KH Pandya", "MM Ali", "PWH de Silva", "Suyash Sharma", "Shahbaz Ahmed", "Zeeshan Ansari", "AM Ghazanfar"],
+    "swing": ["B Kumar", "TA Boult", "DL Chahar", "Arshdeep Singh", "Sandeep Sharma", "Mohammed Siraj", "Mohammed Shami"],
+    "fast": ["JJ Bumrah", "K Rabada", "JC Archer", "LH Ferguson", "PJ Cummins", "MA Starc", "JR Hazlewood", "M Jansen", "L Ngidi", "M Pathirana", "Avesh Khan", "M Prasidh Krishna", "Harshit Rana", "Mukesh Kumar", "Akash Deep", "N Burger", "HV Patel", "T Natarajan", "Yash Dayal", "SN Thakur", "Kartik Tyagi", "Rasikh Salam", "KK Ahmed", "I Sharma", "JD Unadkat", "MM Sharma", "Mohsin Khan", "A Kamboj", "PVD Chameera", "SH Johnson", "J Overton", "Vijaykumar Vyshak", "Gurjapneet Singh", "KA Jamieson", "Mukesh Choudhary", "TU Deshpande", "SN Khan"]
+  }
+}

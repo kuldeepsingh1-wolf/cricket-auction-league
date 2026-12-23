@@ -100,7 +100,7 @@
     form: { createTeam: safeLS.get('cal.team') || '', joinTeam: safeLS.get('cal.team') || '', code: urlRoom },
     tab: null, tabPhase: null,
     pf: { q: '', role: 'All', status: 'All' },
-    lastLotN: null, prevBid: null, prevPlayed: null, champSeen: false, showChamp: false, busy: new Set()
+    ch: { to: null, venue: null, pitch: 'balanced', weather: 'clear', minutes: 0 }, xi: null, fr: null, meta: null, history: null, lb: null, voiceOpen: false, lastLotN: null, prevBid: null, prevPlayed: null, champSeen: false, showChamp: false, busy: new Set()
   };
 
   const root = $('#app');
@@ -161,7 +161,7 @@
     });
   }
 
-  socket.on('connect', () => { S.connected = true; tryRejoin(); });
+  socket.on('connect', () => { S.connected = true; if (Voice.V.wanted) S.voiceRejoin = true; tryRejoin(); });
   socket.on('disconnect', () => { S.connected = false; render(); });
   socket.on('connect_error', () => { S.connected = false; setLoader(false); render(); });
   socket.on('session:replaced', () => {
@@ -169,16 +169,38 @@
   });
   socket.on('room:kicked', () => { clearSession(); S.room = null; toast('The host removed you from the room.', 'error'); render(); });
 
-  socket.on('room:state', st => {
+  let applying = false;
+  socket.on('room:state', st => { S.pending = st; if (!applying) drain(); });
+  async function drain() {
+    applying = true;
+    while (S.pending) { const st = S.pending; S.pending = null; await applyState(st); }
+    applying = false;
+  }
+  async function applyState(st) {
     const prev = S.room;
+    // heavy per-player data (stats, categories) is fetched once per auction, then merged with the light status list
+    const ver = st.code + ':' + st.poolVersion;
+    if (st.poolVersion && S.poolVer !== ver) {
+      try {
+        const j = await (await fetch(`/api/pool/${st.code}`)).json();
+        S.poolStatic = {}; j.players.forEach(p => { S.poolStatic[p.id] = p; });
+        S.poolVer = ver;
+      } catch (e) { /* retried on the next state push */ }
+    }
+    st.pool = st.pool.map(([id, status, price, teamId]) => ({
+      ...(S.poolStatic[id] || { name: '...', country: '', countryCode: 'IND', role: 'Batsman', basePrice: 0, categories: [] }), id, status, price, teamId
+    }));
     S.offset = st.serverNow - Date.now();
     S.room = st;
+    Voice.setMe(st.you);
     setLoader(false);
     if (st.phase !== (prev && prev.phase)) {
       if (st.phase === 'finished') S.showChamp = true;
     }
+    if (S.voiceRejoin && Voice.V.wanted && !Voice.V.joined) { S.voiceRejoin = false; Voice.join(); }
     render();
-  });
+    loadSideData();
+  }
 
   socket.on('room:event', e => {
     const r = S.room;
@@ -201,6 +223,10 @@
       case 'auction_done': Sound.done(); toast('The auction is complete!', 'success'); break;
       case 'auction_start': Sound.lot(); toast('The auction has begun!', 'success'); break;
       case 'tournament_start': Sound.lot(); break;
+      case 'invite': if (e.to === me) { Sound.lot(); toast(`${team(e.from)} challenged you to a match! Open the Matches tab.`, 'gold', 6000); } break;
+      case 'invite_reply': if (e.from !== me) toast(`${team(e.from)} ${e.accepted ? 'accepted' : 'declined'} the challenge.`, e.accepted ? 'success' : 'error'); break;
+      case 'toss': Sound.bid(); break;
+      case 'match_ready': Sound.done(); toast('Match ready! Open it from the Matches tab to watch.', 'success', 6000); break;
       case 'match': Sound.bid(); break;
       case 'champion': Sound.win(); break;
       default: break;
@@ -214,15 +240,18 @@
   const poolById = id => S.room.pool.find(p => p.id === id);
   const teamName = id => (teamById(id) || {}).team || '?';
   const TEAM_COLORS = ['#19d46f', '#f6c744', '#4aa8ff', '#ff7a59'];
-  const teamColor = id => TEAM_COLORS[Math.max(0, S.room.teams.findIndex(t => t.id === id)) % TEAM_COLORS.length];
+  const teamColor = id => { const t = S.room.teams.find(x => x.id === id); return t ? t.primary : '#19d46f'; };
   const teamDot = id => `<span class="dot on" style="background:${teamColor(id)};box-shadow:0 0 8px ${teamColor(id)}"></span>`;
 
   function tabsFor(phase) {
-    if (phase === 'auction' || phase === 'auction_done') {
+    if (phase === 'auction') {
       return [['auction', 'Auction', '🔨'], ['teams', 'Teams', '🏏'], ['players', 'Players', '👥'], ['feed', 'History', '📜']];
     }
+    if (phase === 'auction_done') {
+      return [['auction', 'Auction', '🔨'], ['matches', 'Matches', '⚔'], ['teams', 'Teams', '🏏'], ['players', 'Players', '👥'], ['stats', 'Stats', '📊'], ['feed', 'History', '📜']];
+    }
     if (phase === 'tournament' || phase === 'finished') {
-      return [['fixtures', 'Fixtures', '📅'], ['table', 'Table', '🏆'], ['teams', 'Squads', '🏏'], ['feed', 'Feed', '📜']];
+      return [['fixtures', 'Fixtures', '📅'], ['table', 'Table', '🏆'], ['matches', 'Matches', '⚔'], ['stats', 'Stats', '📊'], ['teams', 'Squads', '🏏'], ['feed', 'Feed', '📜']];
     }
     return [];
   }
@@ -247,8 +276,9 @@
       <div class="grow"></div>
       ${r ? `<button class="pill code" data-act="copycode" title="Copy room code">${esc(r.code)} ⧉</button>` : ''}
       <span class="pill hide-sm"><span class="dot ${S.connected ? 'on' : ''}"></span>${S.connected ? 'Live' : 'Offline'}</span>
+      ${r ? `<button id="voiceBtn" class="icon-btn" data-act="voice" aria-label="Voice chat">🎙</button>` : ''}
       <button class="icon-btn" data-act="mute" aria-label="${Sound.muted ? 'Unmute' : 'Mute'}">${Sound.muted ? '🔇' : '🔊'}</button>
-    </header>${S.connected ? '' : '<div class="banner">Connection lost - reconnecting… your seat is saved.</div>'}`;
+    </header><div id="voiceSlot">${S.voiceOpen && r ? voicePanel() : ''}</div>${S.connected ? '' : '<div class="banner">Connection lost - reconnecting… your seat is saved.</div>'}`;
   }
 
   function render() {
@@ -277,7 +307,7 @@
     return `<section class="hero">
         <div class="logo">${ballSVG}</div>
         <h1>Cricket <span>Auction League</span></h1>
-        <p>Build your dream XI with ₹100 crore, outbid your friends in a live auction, then battle it out in a round-robin T20 tournament.</p>
+        <p>Build your dream XI from real IPL players, outbid your friends in a live auction, then watch ball-by-ball T20 matches and a full tournament.</p>
       </section>
       <div class="home-grid">
         <div class="card">
@@ -297,7 +327,7 @@
         </div>
       </div>
       <div class="card how"><h3>How it works</h3><ol>
-        <li>3 or 4 friends join one private room with a 5-letter code.</li>
+        <li>2 to 8 friends join one private room with a 5-letter code, each with a custom franchise.</li>
         <li>The host brings players up one at a time. Everyone bids in real time; each bid adds ₹25 lakh and resets the clock.</li>
         <li>When the timer runs out the highest bidder wins the player. Keep an eye on your purse!</li>
         <li>After the auction the host starts a tournament - every team plays every other team. The points table crowns the champion.</li>
@@ -313,8 +343,9 @@
       if (!t) { slots.push(`<div class="slot empty">Waiting for player ${i + 1}…</div>`); continue; }
       const isH = t.id === r.hostId;
       slots.push(`<div class="slot">
-        <div class="badge-av" style="background:${TEAM_COLORS[i % 4]}">${esc(t.team.slice(0, 1).toUpperCase())}</div>
+        ${teamBadge(t, 46)}
         <div class="grow"><div class="name">${esc(t.team)} ${t.id === r.you ? '<span class="muted">(you)</span>' : ''}</div>
+          ${t.owner ? `<div class="muted" style="font-size:12px">Owner: ${esc(t.owner)}</div>` : ''}
           <div class="row wrap" style="margin-top:4px;gap:6px">
             ${isH ? '<span class="tag host">Host</span>' : ''}
             ${t.connected ? (t.ready ? '<span class="tag ready">Ready</span>' : '<span class="tag wait">Not ready</span>') : '<span class="tag off">Offline</span>'}
@@ -352,6 +383,8 @@
         </div>
       </div>
       <div class="spacer"></div>
+      ${franchiseCard()}
+      <div class="spacer"></div>
       <div class="card"><h3>Rules</h3><div class="rules">
         <div class="rule"><b>${fmt(r.rules.budget)}</b><span>Purse per team</span></div>
         <div class="rule"><b>+${fmt(r.rules.increment)}</b><span>Fixed bid step</span></div>
@@ -371,6 +404,8 @@
       case 'feed': return viewHistory();
       case 'fixtures': return viewFixtures();
       case 'table': return viewTable();
+      case 'matches': return viewMatches();
+      case 'stats': return viewStats();
       default: return '';
     }
   }
@@ -392,7 +427,7 @@
     const leader = r.lot && r.lot.bidderId;
     return `<div class="purse">${r.teams.map(t => `
       <div class="purse-row ${t.id === r.you ? 'me' : ''} ${t.id === leader ? 'leader' : ''}">
-        <div class="row"><span class="dot ${t.connected ? 'on' : ''}"></span><b class="grow">${esc(t.team)}${t.id === r.you ? ' <span class="muted">(you)</span>' : ''}</b>
+        <div class="row">${teamBadge(t, 26)}<span class="dot ${t.connected ? 'on' : ''}"></span><b class="grow">${esc(t.team)}${t.id === r.you ? ' <span class="muted">(you)</span>' : ''}</b>
           <b class="gold">${fmt(t.purse)}</b></div>
         <div class="bar"><i style="width:${Math.max(0, t.purse / r.rules.budget * 100)}%"></i></div>
         <div class="muted" style="font-size:12px">${t.squad.length}/${r.rules.maxSquad} players · spent ${fmt(t.spent)}${t.id === leader ? ' · <b class="gold">HIGH BIDDER</b>' : ''}</div>
@@ -425,7 +460,8 @@
           <div class="bid-label">Lot #${lot.n} · on the block</div>
           <div class="avatar-wrap"><div class="ring"></div>${avatar(p)}</div>
           <div class="pname">${esc(p.name)}</div>
-          <div class="chips"><span class="chip">${esc(p.country)}</span><span class="chip role-${esc(p.role)}">${esc(p.role)}</span></div>
+          <div class="chips"><span class="chip">${esc(p.country)}</span><span class="chip role-${esc(p.role)}">${esc(p.role)}</span>${(p.categories || []).filter(c => c !== p.role).map(c => `<span class="chip">${esc(c)}</span>`).join('')}</div>
+          ${statLine(p)}<button class="btn ghost small" data-act="pinfo" data-id="${p.id}" style="margin-top:8px">Full stats</button>
           <div class="mini-stats" style="margin-top:14px"><div><b>${fmt(p.basePrice)}</b><span>Base</span></div><div><b>${r.queueLeft}</b><span>Still to come</span></div><div><b>${r.pool.filter(x => x.status === 'sold').length}</b><span>Sold so far</span></div></div>
         </div>
         <div class="card bid-panel">
@@ -480,7 +516,7 @@
     return `<div class="grid teams">${r.teams.map(t => {
       const squad = t.squad.map(poolById).filter(Boolean);
       return `<div class="card team-card">
-        <h4>${teamDot(t.id)} ${esc(t.team)} ${t.id === r.you ? '<span class="tag ready">You</span>' : ''} ${t.id === r.hostId ? '<span class="tag host">Host</span>' : ''}${r.phase === 'finished' && t.id === (r.tournament || {}).champion ? ' 🏆' : ''}</h4>
+        <h4>${teamBadge(t, 34)} ${esc(t.team)} ${t.id === r.you ? '<span class="tag ready">You</span>' : ''} ${t.id === r.hostId ? '<span class="tag host">Host</span>' : ''}${r.phase === 'finished' && t.id === (r.tournament || {}).champion ? ' 🏆' : ''}</h4>
         <div class="stats"><div><b class="gold">${fmt(t.purse)}</b><span>Remaining</span></div><div><b>${fmt(t.spent)}</b><span>Spent</span></div><div><b>${t.squad.length}/${r.rules.maxSquad}</b><span>Squad</span></div></div>
         <div class="bar" style="margin-bottom:12px"><i style="width:${t.purse / r.rules.budget * 100}%"></i></div>
         <div class="role-row">${['Batsman', 'Bowler', 'All-rounder', 'Wicketkeeper'].map(role => `<span class="chip role-${role}">${role === 'Wicketkeeper' ? 'WK' : role === 'All-rounder' ? 'AR' : role === 'Batsman' ? 'BAT' : 'BOWL'} ${t.roles[role] || 0}</span>`).join('')}</div>
@@ -515,8 +551,8 @@
       const st = live ? '<span class="gold">ON THE BLOCK</span>'
         : p.status === 'sold' ? `<span class="green">SOLD ${fmt(p.price)}</span><div class="meta">${esc(teamName(p.teamId))}</div>`
         : p.status === 'unsold' ? '<span class="red">UNSOLD</span>' : '<span class="muted">AVAILABLE</span>';
-      return `<div class="pcard ${live ? 'live' : p.status}"><div class="av">${avatar(p)}</div><div class="nm">${esc(p.name)}</div>
-        <div class="meta">${esc(p.country)} · ${esc(p.role)}</div><div class="meta">Base ${fmt(p.basePrice)}</div><div class="st">${st}</div></div>`;
+      return `<div class="pcard ${live ? 'live' : p.status}" data-act="pinfo" data-id="${p.id}" style="cursor:pointer"><div class="av">${avatar(p)}</div><div class="nm">${esc(p.name)}</div>
+        <div class="meta">${esc((p.categories && p.categories.length ? p.categories.slice(0, 2).join(' · ') : p.role))}</div><div class="meta">${esc(p.country)}</div><div class="meta">Base ${fmt(p.basePrice)}</div><div class="st">${st}</div></div>`;
     }).join('') || '<div class="muted">No players match.</div>';
   }
 
@@ -555,6 +591,8 @@
     return `<div class="card fixture ${isNew ? 'fx-new' : ''}"><div class="head"><span>Match ${esc(f.id.slice(1))}</span><span>${res ? 'Result' : 'Upcoming'}</span></div>
       ${line(f.home, res && res.innings[0])}${line(f.away, res && res.innings[1])}
       ${res ? `<div class="fx-summary">${esc(res.summary)}</div>
+        ${res.potm ? `<div class="fx-perf">🏅 Player of the Match: <b>${esc(res.potm.name)}</b></div>` : ''}
+        ${f.matchId ? `<div class="row" style="margin-top:6px"><button class="btn small gold" data-act="watch" data-id="${f.matchId}">▶ Watch</button><button class="btn small ghost" data-act="watch" data-id="${f.matchId}" data-v="card">📋 Scorecard</button></div>` : ''}
         <div class="fx-perf">${res.topScorer ? `⭐ ${esc(res.topScorer.name)} ${res.topScorer.runs} runs` : ''}${res.topBowler ? ` · 🎯 ${esc(res.topBowler.name)} ${res.topBowler.wkts} wkts` : ''}</div>`
         : '<div class="fx-upcoming">vs</div>'}</div>`;
   }
@@ -583,10 +621,214 @@
     </div></div>`;
   }
 
+  /* ===================== franchise, matches, stats, voice (upgrade) ===================== */
+  const PITCH_LBL = { flat: 'Flat batting track', balanced: 'Balanced', green: 'Green seamer', turning: 'Dry turner', slow: 'Slow & low' };
+  const WEATHER_LBL = { clear: 'Clear', overcast: 'Overcast (swing)', dew: 'Heavy dew', hot: 'Hot & humid' };
+
+  function jersey(t, size) {
+    const a = t.primary || '#19d46f', b = t.secondary || '#f6c744';
+    return `<svg viewBox="0 0 64 64" width="${size}" height="${size}" aria-hidden="true"><path d="M20 8 L8 16 L14 28 L20 25 L20 56 L44 56 L44 25 L50 28 L56 16 L44 8 Q32 18 20 8Z" fill="${a}" stroke="rgba(0,0,0,.35)" stroke-width="2"/><path d="M20 8 Q32 18 44 8 L44 13 Q32 23 20 13Z" fill="${b}"/><rect x="20" y="36" width="24" height="5" fill="${b}" opacity=".9"/></svg>`;
+  }
+  function teamBadge(t, size = 44) {
+    if (!t) return '';
+    if (t.logoV) return `<img class="tlogo" style="width:${size}px;height:${size}px;border-color:${esc(t.primary)}" src="/api/logo/${esc(S.room.code)}/${esc(t.id)}?v=${t.logoV}" alt="${esc(t.team)} logo">`;
+    return `<span class="tlogo" style="width:${size}px;height:${size}px;border-color:${esc(t.primary)};background:${esc(t.primary)}22">${jersey(t, Math.round(size * .8))}</span>`;
+  }
+
+  /* ---- player detail ---- */
+  function statLine(p) {
+    const st = p.stats; if (!st) return '';
+    const season = S.room.settings.season;
+    const f = (b, w) => {
+      const bat = b.bat.balls ? `${b.bat.runs} runs · avg ${b.bat.avg == null ? '-' : b.bat.avg} · SR ${b.bat.sr}` : '';
+      const bowl = b.bowl.balls ? `${b.bowl.wkts} wkts · econ ${b.bowl.econ}` : '';
+      return [bat, bowl].filter(Boolean).join(' | ') || 'did not bat or bowl';
+    };
+    return `<div class="statline"><div><b>IPL ${esc(season)}</b> ${esc(f(st.season))}</div><div class="muted"><b>Career ${'2019'}-${esc(season)}</b> ${esc(f(st.career))}</div></div>`;
+  }
+  function playerModal(id) {
+    const p = poolById(+id); if (!p) return;
+    const st = p.stats, S2 = S.room.settings.season;
+    const row = (label, b) => !b ? '' : `<tr><td>${label}</td><td>${b.matches}</td><td>${b.bat.runs}</td><td>${b.bat.avg == null ? '-' : b.bat.avg}</td><td>${b.bat.sr == null ? '-' : b.bat.sr}</td><td>${b.bat.hs}</td><td>${b.bat.fours}/${b.bat.sixes}</td><td>${b.bowl.wkts}</td><td>${b.bowl.econ == null ? '-' : b.bowl.econ}</td><td>${b.bowl.best}</td></tr>`;
+    const back = document.createElement('div');
+    back.className = 'modal-back';
+    back.innerHTML = `<div class="modal" style="width:min(640px,100%)"><div class="row" style="gap:14px"><div style="width:84px;flex:none">${avatar(p)}</div><div><h3 style="margin:0">${esc(p.name)}</h3>
+      <div class="chips" style="justify-content:flex-start">${(p.categories || []).map(c => `<span class="chip">${esc(c)}</span>`).join('')}</div>
+      <div class="muted" style="font-size:13px;margin-top:6px">${esc(p.country)} · base ${fmt(p.basePrice)} <span title="Simulation tier derived from recent performance - not a real auction price">(sim tier)</span></div></div></div>
+      ${st ? `<div style="overflow-x:auto;margin-top:12px"><table class="table sc"><thead><tr><th></th><th>M</th><th>Runs</th><th>Avg</th><th>SR</th><th>HS</th><th>4s/6s</th><th>Wkts</th><th>Econ</th><th>Best</th></tr></thead><tbody>${row('IPL ' + esc(S2), st.season)}${row('Career', st.career)}</tbody></table></div>` : ''}
+      <p class="muted" style="font-size:12px">Stats are computed from real IPL ball-by-ball data (Cricsheet.org, ODC-By). Categories are derived from batting position, stumpings and overs bowled; bowling style and nationality are curated.</p>
+      <div class="actions"><button class="btn primary" data-x="1">Close</button></div></div>`;
+    back.addEventListener('click', e => { if (e.target === back || e.target.closest('[data-x]')) back.remove(); });
+    $('#modal-root').appendChild(back);
+  }
+
+  /* ---- franchise (lobby) ---- */
+  function ensureDraft() {
+    const m = me();
+    if (!S.fr || S.fr.id !== m.id) S.fr = { id: m.id, team: m.team, owner: m.owner || '', primary: m.primary, secondary: m.secondary, logo: undefined };
+    return S.fr;
+  }
+  function franchiseCard() {
+    const r = S.room, host = isHost();
+    const d = ensureDraft(), m = me();
+    const prev = { ...m, team: d.team, primary: d.primary, secondary: d.secondary, logoV: d.logo === undefined ? m.logoV : (d.logo ? 1 : 0) };
+    const logoHtml = d.logo ? `<img class="tlogo" style="width:64px;height:64px;border-color:${esc(d.primary)}" src="${d.logo}" alt="">` : (d.logo === null ? `<span class="tlogo" style="width:64px;height:64px;border-color:${esc(d.primary)}">${jersey(prev, 50)}</span>` : teamBadge(prev, 64));
+    const budgets = []; for (let c = 50; c <= 200; c += 25) budgets.push(c * 100);
+    return `<div class="grid two"><div class="card"><h3>Your franchise</h3>
+      <div class="row" style="gap:14px;margin-bottom:12px"><div id="frPreview">${logoHtml}</div><div class="muted" style="font-size:13px">Pick your logo and jersey colours. Everyone in the room sees them.</div></div>
+      <div class="field"><label for="frTeam">Team name</label><input class="input" id="frTeam" maxlength="20" value="${esc(d.team)}"></div>
+      <div class="field"><label for="frOwner">Owner name</label><input class="input" id="frOwner" maxlength="24" placeholder="e.g. Kuldeep" value="${esc(d.owner)}"></div>
+      <div class="row wrap" style="margin-bottom:12px"><div class="field grow" style="margin:0"><label>Jersey colour</label><input type="color" class="colorin" id="frPrimary" value="${esc(d.primary)}"></div>
+        <div class="field grow" style="margin:0"><label>Trim colour</label><input type="color" class="colorin" id="frSecondary" value="${esc(d.secondary)}"></div></div>
+      <div class="row wrap"><label class="btn ghost small" for="frLogo" style="cursor:pointer">🖼 Upload logo</label><input type="file" id="frLogo" accept="image/png,image/jpeg,image/webp" hidden>
+        <button class="btn ghost small" data-act="removeLogo">Remove logo</button><div class="grow"></div><button class="btn primary small" data-act="saveProfile">Save franchise</button></div></div>
+      <div class="card"><h3>Auction settings ${host ? '' : '<span class="tag wait">host only</span>'}</h3>
+        <div class="field"><label for="setBudget">Budget per team</label><select class="input" id="setBudget" ${host ? '' : 'disabled'}>${budgets.map(b => `<option value="${b}" ${b === r.settings.budget ? 'selected' : ''}>${fmt(b)}</option>`).join('')}</select></div>
+        <div class="field"><label for="setSeason">Player data season</label><select class="input" id="setSeason" ${host ? '' : 'disabled'}>${r.settings.seasons.filter(s => +s >= 2020).map(s => `<option value="${s}" ${s === r.settings.season ? 'selected' : ''}>IPL ${s} (stats up to ${s})</option>`).join('')}</select></div>
+        <p class="muted" style="font-size:13px;margin:0">Players come from real IPL ball-by-ball data (Cricsheet, ODC-By). Base prices are <b>simulation tiers</b>, not real auction prices. Your game is stored separately from historical auctions.</p></div></div>`;
+  }
+  function resizeLogo(file) {
+    return new Promise((resolve, reject) => {
+      const img = new Image(), url = URL.createObjectURL(file);
+      img.onload = () => {
+        const c = document.createElement('canvas'); c.width = c.height = 128;
+        const x = c.getContext('2d'); const s = Math.min(img.width, img.height);
+        x.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 128, 128);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/png'));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
+      img.src = url;
+    });
+  }
+
+  /* ---- matches tab ---- */
+  function squadOf(teamId) { return teamById(teamId).squad.map(poolById).filter(Boolean); }
+  function viewMatches() {
+    const r = S.room, myId = r.you, meta = S.meta;
+    const mine = r.matches.filter(m => m.home === myId || m.away === myId);
+    const active = mine.filter(m => ['pending', 'setup', 'toss'].includes(m.status));
+    const others = r.teams.filter(t => t.id !== myId);
+    const busyIds = new Set(r.matches.filter(m => ['pending', 'setup', 'toss'].includes(m.status)).flatMap(m => [m.home, m.away]));
+    const canChallenge = !active.length && others.length;
+    const ven = meta ? meta.venues.map(v => `<option value="${esc(v.name)}" ${S.ch.venue === v.name ? 'selected' : ''}>${esc(v.name)} (avg 1st inns ${v.firstInnAvg})</option>`).join('') : '';
+    const challenge = `<div class="card"><h3>Challenge a team</h3>
+      ${canChallenge ? `
+      <div class="field"><label for="chOpp">Opponent</label><select class="input" id="chOpp">${others.map(t => `<option value="${t.id}" ${S.ch.to === t.id ? 'selected' : ''} ${busyIds.has(t.id) ? 'disabled' : ''}>${esc(t.team)}${busyIds.has(t.id) ? ' (busy)' : ''}</option>`).join('')}</select></div>
+      <div class="field"><label for="chVenue">Stadium</label><select class="input" id="chVenue">${ven}</select></div>
+      <div class="row wrap"><div class="field grow"><label for="chPitch">Pitch</label><select class="input" id="chPitch">${Object.entries(PITCH_LBL).map(([k, v]) => `<option value="${k}" ${S.ch.pitch === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="field grow"><label for="chWeather">Weather</label><select class="input" id="chWeather">${Object.entries(WEATHER_LBL).map(([k, v]) => `<option value="${k}" ${S.ch.weather === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
+      <div class="field"><label for="chWhen">Schedule</label><select class="input" id="chWhen">${[[0, 'As soon as both teams are ready'], [2, 'In 2 minutes'], [10, 'In 10 minutes'], [30, 'In 30 minutes'], [60, 'In 1 hour']].map(([v, l]) => `<option value="${v}" ${+S.ch.minutes === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <button class="btn primary block" data-act="invite">⚔ Send challenge</button>
+      <p class="muted" style="font-size:12px;margin:10px 0 0">Stadium effects come from real IPL data (average scores, six and wicket rates at each ground). Pitch and weather are simulation modifiers.</p>`
+        : `<p class="muted">${active.length ? 'Finish your current match before challenging someone else.' : 'No other teams in the room.'}</p>`}</div>`;
+    const cards = active.map(matchCard).join('');
+    const done = r.matches.filter(m => m.status === 'done').reverse();
+    return `<div class="grid two"><div class="grid">${challenge}${cards}</div>
+      <div class="card"><h3>Match history</h3>${historyList(done)}</div></div>`;
+  }
+  function matchCard(m) {
+    const r = S.room, myId = r.you, H = teamById(m.home), A = teamById(m.away);
+    const c = m.conditions, imHome = m.home === myId;
+    const head = `<div class="row" style="gap:10px;justify-content:center;margin-bottom:8px">${teamBadge(H, 40)}<b>${esc(H.team)}</b><span class="muted">vs</span><b>${esc(A.team)}</b>${teamBadge(A, 40)}</div>
+      <div class="muted center" style="font-size:13px">${esc(c.venue)} · ${esc(PITCH_LBL[c.pitch])} · ${esc(WEATHER_LBL[c.weather])}${m.scheduledAt > Date.now() + 1500 ? ' · starts ' + new Date(m.scheduledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</div>`;
+    if (m.status === 'pending') {
+      return `<div class="card"><h3>Challenge</h3>${head}<div style="height:12px"></div>${imHome
+        ? `<p class="center muted">Waiting for ${esc(A.team)} to respond…</p><button class="btn danger block" data-act="cancelInvite" data-id="${m.id}">Cancel challenge</button>`
+        : `<div class="row"><button class="btn primary grow" data-act="respond" data-id="${m.id}" data-v="1">Accept</button><button class="btn danger grow" data-act="respond" data-id="${m.id}" data-v="0">Decline</button></div>`}</div>`;
+    }
+    if (m.status === 'setup') {
+      const sq = squadOf(myId);
+      const need = Math.min(11, sq.length);
+      if (!S.xi || S.xi.id !== m.id) S.xi = { id: m.id, sel: null, bat: 'balanced', bowl: 'balanced' };
+      const iReady = m.ready[myId], oppReady = m.ready[imHome ? m.away : m.home];
+      const sel = S.xi.sel || new Set(sq.slice(0, need).map(p => p.id));
+      if (!S.xi.sel) { S.xi.sel = sel; call('match:suggest').then(res => { if (res.ok && S.xi && S.xi.id === m.id && !S.xi.touched) { S.xi.sel = new Set(res.xi); render(); } }); }
+      return `<div class="card"><h3>Select your XI</h3>${head}
+        <p class="center" style="margin:10px 0 4px">${iReady ? '<span class="tag ready">You are locked in</span>' : ''} ${oppReady ? '<span class="tag ready">Opponent ready</span>' : '<span class="tag wait">Opponent picking</span>'}</p>
+        <div class="xi-list">${sq.map(p => `<label class="xi-item ${sel.has(p.id) ? 'on' : ''}"><input type="checkbox" data-act="xiToggle" data-id="${p.id}" ${sel.has(p.id) ? 'checked' : ''} ${iReady ? 'disabled' : ''}><span class="nm">${esc(p.name)}</span><small>${esc((p.categories || [p.role]).slice(0, 2).join(' · '))}</small></label>`).join('')}</div>
+        <div class="row wrap" style="margin-top:10px"><div class="field grow" style="margin:0"><label>Batting approach</label><select class="input" id="xiBat" ${iReady ? 'disabled' : ''}>${['cautious', 'balanced', 'aggressive'].map(v => `<option ${S.xi.bat === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+          <div class="field grow" style="margin:0"><label>Bowling plan</label><select class="input" id="xiBowl" ${iReady ? 'disabled' : ''}>${['defensive', 'balanced', 'attacking'].map(v => `<option ${S.xi.bowl === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>
+        <div class="row" style="margin-top:12px"><span class="muted grow">${sel.size}/${need} selected</span><button class="btn ghost small" data-act="xiSuggest" ${iReady ? 'disabled' : ''}>Suggest XI</button><button class="btn primary" data-act="xiLock" ${iReady || sel.size !== need ? 'disabled' : ''}>Lock in XI</button></div>
+        <div style="height:8px"></div><button class="btn danger small block" data-act="cancelInvite" data-id="${m.id}">Cancel match</button></div>`;
+    }
+    if (m.status === 'toss') {
+      const winner = teamById(m.toss.winner), iWin = m.toss.winner === myId;
+      const secs = Math.max(0, Math.ceil((m.toss.deadline - (Date.now() + S.offset)) / 1000));
+      return `<div class="card center"><h3>Toss</h3>${head}<div style="font-size:48px;margin:10px 0">🪙</div><h2><span style="color:${esc(winner.primary)}">${esc(winner.team)}</span> won the toss!</h2>
+        ${iWin ? `<p class="muted">Choose within <b id="tossSecs">${secs}</b>s (it auto-selects batting).</p><div class="row"><button class="btn primary grow" data-act="toss" data-id="${m.id}" data-v="bat">🏏 Bat first</button><button class="btn gold grow" data-act="toss" data-id="${m.id}" data-v="bowl">🎯 Bowl first</button></div>`
+          : `<p class="muted">${esc(winner.team)} are deciding…</p>`}</div>`;
+    }
+    return '';
+  }
+  function historyList(done) {
+    const league = (S.history || []).filter(h => h.kind === 'league');
+    const rows = (S.history || []).filter(h => !done.length || true).map(h => ({ id: h.id, kind: h.kind, a: h.home_name, b: h.away_name, summary: h.summary, potm: h.potm_name, at: h.played_at }));
+    void league;
+    if (!rows.length) return '<p class="muted">No matches played yet. Challenge someone, or run the tournament.</p>';
+    return `<div class="feed tall">${rows.map(h => `<div class="feed-item match"><div><b>${esc(h.a)}</b> vs <b>${esc(h.b)}</b> <span class="tag wait">${h.kind === 'league' ? 'League' : 'Friendly'}</span></div>
+      <div class="gold" style="font-size:13px">${esc(h.summary)}</div>${h.potm ? `<div class="muted" style="font-size:12px">🏅 ${esc(h.potm)}</div>` : ''}
+      <div class="row" style="margin-top:6px"><button class="btn small gold" data-act="watch" data-id="${h.id}">▶ Watch replay</button><button class="btn small ghost" data-act="watch" data-id="${h.id}" data-v="card">📋 Scorecard</button></div></div>`).join('')}</div>`;
+  }
+
+  /* ---- stats tab ---- */
+  function viewStats() {
+    const lb = S.lb;
+    if (!lb) return '<div class="card center"><div class="spinner" style="margin:10px auto"></div><p class="muted">Loading statistics…</p></div>';
+    const board = (title, rows, cols) => `<div class="card"><h3>${title}</h3>${rows.length ? `<table class="table sc"><tbody>${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.name)}<br><small class="muted">${esc(r.team || '')}</small></td>${cols(r)}</tr>`).join('')}</tbody></table>` : '<p class="muted">Play some matches first.</p>'}</div>`;
+    return `<div class="grid teams">
+      ${board('Most runs', lb.runs, r => `<td class="pts">${r.runs}</td><td class="muted">${r.inns} inns</td>`)}
+      ${board('Most wickets', lb.wickets, r => `<td class="pts">${r.wkts}</td><td class="muted">${r.overs} ov</td>`)}
+      ${board('Best batting average', lb.average, r => `<td class="pts">${r.avg}</td><td class="muted">${r.runs} runs</td>`)}
+      ${board('Best strike rate', lb.strikeRate, r => `<td class="pts">${r.sr}</td><td class="muted">${r.balls} balls</td>`)}
+      ${board('Best bowling economy', lb.economy, r => `<td class="pts">${r.econ}</td><td class="muted">${r.overs} ov</td>`)}
+      ${board('Most sixes', lb.sixes, r => `<td class="pts">${r.sixes}</td>`)}
+      ${board('Most fours', lb.fours, r => `<td class="pts">${r.fours}</td>`)}
+      ${board('Player of the Match awards', lb.potm, r => `<td class="pts">${r.awards}</td>`)}
+    </div>`;
+  }
+  async function loadSideData(force) {
+    const r = S.room; if (!r || r.phase === 'lobby') return;
+    const key = r.code + ':' + r.matches.filter(m => m.status === 'done').length + ':' + (r.tournament ? r.tournament.fixtures.filter(f => f.result).length : 0);
+    if (!force && S.sideKey === key) return;
+    S.sideKey = key;
+    try {
+      const [h, l] = await Promise.all([fetch(`/api/matches/${r.code}`).then(x => x.json()), fetch(`/api/leaderboards/${r.code}`).then(x => x.json())]);
+      S.history = h; S.lb = l; render();
+    } catch (e) { /* offline */ }
+  }
+
+  /* ---- voice panel ---- */
+  function voicePanel() {
+    const v = Voice.V, r = S.room;
+    if (!r) return '';
+    const names = id => (teamById(id) || {}).team || 'Player';
+    const statusTxt = { idle: 'Not connected', connecting: 'Connecting…', connected: 'Connected', listening: 'Listening only (no mic)', reconnecting: 'Reconnecting…', error: 'Error' }[v.status] || v.status;
+    const rows = v.roster.map(p => {
+      const peer = v.peers[p.id];
+      const st = p.id === r.you ? (v.joined ? 'you' : '') : (peer ? peer.state : 'waiting');
+      const speaking = v.speaking[p.id] && !p.muted;
+      return `<div class="vrow ${speaking ? 'speak' : ''}"><span class="vdot"></span><span class="grow">${esc(names(p.id))}${p.id === r.you ? ' (you)' : ''}</span><small class="muted">${esc(st)}</small><span>${p.muted ? '🔇' : '🎙'}</span></div>`;
+    }).join('') || '<p class="muted" style="margin:6px 0">Nobody is in voice chat yet.</p>';
+    return `<div class="vpanel"><div class="row"><b class="grow">🎙 Voice chat</b><span class="tag ${v.status === 'connected' || v.status === 'listening' ? 'ready' : 'wait'}">${esc(statusTxt)}</span><button class="icon-btn" data-act="voiceClose" style="width:32px;height:32px">✕</button></div>
+      ${v.error ? `<p class="red" style="font-size:13px;margin:8px 0">${esc(v.error)}</p>` : ''}
+      <div class="vlist">${rows}</div>
+      <div class="row wrap">${v.joined
+        ? `<button class="btn ${v.muted ? 'gold' : 'ghost'} small grow" data-act="voiceMute" ${v.noMic ? 'disabled' : ''}>${v.muted ? '🔇 Unmute' : '🎙 Mute'}</button><button class="btn danger small grow" data-act="voiceLeave">Leave voice</button>`
+        : `<button class="btn primary small grow" data-act="voiceJoin">Join voice chat</button>`}</div>
+      <p class="muted" style="font-size:11px;margin:8px 0 0">Voice is optional. The game works fine without it or without a microphone.</p></div>`;
+  }
+  function updateVoiceUI() {
+    const el = $('#voiceSlot'); if (el) el.innerHTML = S.voiceOpen ? voicePanel() : '';
+    const b = $('#voiceBtn'); if (b) b.className = 'icon-btn' + (Voice.V.joined ? ' on' : '') + (Object.values(Voice.V.speaking).some(Boolean) ? ' talk' : '');
+  }
+
   /* ------------------------------- timer -------------------------------- */
   let lastSec = null;
   function tickTimer(force) {
     const r = S.room;
+    const ts = $('#tossSecs');
+    if (ts && r) { const m = r.matches.find(x => x.status === 'toss'); if (m) ts.textContent = Math.max(0, Math.ceil((m.toss.deadline - (Date.now() + S.offset)) / 1000)); }
     const num = $('#timerNum'), prog = $('#timerProg'), box = $('#timer');
     if (!r || !r.lot || !num) { lastSec = null; return; }
     const now = Date.now() + S.offset;
@@ -698,6 +940,46 @@
       if (navigator.share) { try { await navigator.share({ title: 'Cricket Auction League', text, url }); return; } catch (e) { return; } }
       copyText(`${text}\n${url}`).then(() => toast('Invite link copied!', 'success'), () => toast(url, ''));
     },
+    pinfo(btn) { playerModal(btn.dataset.id); },
+    watch(btn) {
+      Theatre.open(btn.dataset.id, {
+        tab: btn.dataset.v === 'card' ? 'card' : 'live',
+        sound: k => { if (k === 'six') Sound.sold(); else if (k === 'four') Sound.bid(); else if (k === 'wicket') Sound.unsold(); else if (k === 'done') Sound.done(); }
+      });
+    },
+    async saveProfile(btn) {
+      const d = ensureDraft();
+      const payload = { team: d.team, owner: d.owner, primary: d.primary, secondary: d.secondary };
+      if (d.logo !== undefined) payload.logo = d.logo;
+      const res = await run(btn, 'room:profile', payload, 'Franchise saved!');
+      if (res.ok) { S.fr = null; }
+    },
+    removeLogo() { ensureDraft().logo = null; render(); },
+    async invite(btn) {
+      const c = S.ch;
+      const to = c.to || ($('#chOpp') && $('#chOpp').value);
+      const res = await run(btn, 'match:invite', { to, venue: c.venue || ($('#chVenue') && $('#chVenue').value), pitch: c.pitch, weather: c.weather, minutes: c.minutes });
+      if (res.ok) toast('Challenge sent!', 'success');
+    },
+    respond(btn) { run(btn, 'match:respond', { id: btn.dataset.id, accept: btn.dataset.v === '1' }); },
+    async cancelInvite(btn) {
+      if (!await confirmBox({ title: 'Cancel this match?', text: 'The challenge will be withdrawn.', ok: 'Cancel match', danger: true })) return;
+      run(btn, 'match:cancel', { id: btn.dataset.id });
+    },
+    xiToggle(btn) {
+      if (!S.xi || !S.xi.sel) return;
+      const id = +btn.dataset.id; S.xi.touched = true;
+      if (S.xi.sel.has(id)) S.xi.sel.delete(id); else S.xi.sel.add(id);
+      render();
+    },
+    async xiSuggest(btn) { const res = await run(btn, 'match:suggest'); if (res.ok) { S.xi.sel = new Set(res.xi); S.xi.touched = true; render(); } },
+    xiLock(btn) { run(btn, 'match:xi', { id: S.xi.id, xi: [...S.xi.sel], bat: S.xi.bat, bowl: S.xi.bowl }, 'XI locked in!'); },
+    toss(btn) { run(btn, 'match:toss', { id: btn.dataset.id, decision: btn.dataset.v }); },
+    voice() { S.voiceOpen = !S.voiceOpen; updateVoiceUI(); },
+    voiceClose() { S.voiceOpen = false; updateVoiceUI(); },
+    voiceJoin() { Sound.unlock(); Voice.join(); },
+    voiceLeave() { Voice.leave(); },
+    voiceMute() { Voice.setMuted(!Voice.V.muted); },
     frole(btn) { S.pf.role = btn.dataset.v; render(); },
     fstatus(btn) { S.pf.status = btn.dataset.v; render(); },
     closeChamp() { S.showChamp = false; render(); },
@@ -717,6 +999,25 @@
     else if (id === 'joinTeam') S.form.joinTeam = e.target.value;
     else if (id === 'joinCode') { S.form.code = e.target.value.toUpperCase(); e.target.value = S.form.code; }
     else if (id === 'poolSearch') { S.pf.q = e.target.value; renderPoolGrid(); }
+    else if (id === 'frTeam') ensureDraft().team = e.target.value;
+    else if (id === 'frOwner') ensureDraft().owner = e.target.value;
+    else if (id === 'frPrimary') { ensureDraft().primary = e.target.value; const pv = $('#frPreview'); if (pv) { const m = me(); pv.innerHTML = S.fr.logo ? `<img class="tlogo" style="width:64px;height:64px" src="${S.fr.logo}">` : teamBadge({ ...m, primary: S.fr.primary, secondary: S.fr.secondary, logoV: S.fr.logo === null ? 0 : m.logoV }, 64); } }
+    else if (id === 'frSecondary') { ensureDraft().secondary = e.target.value; const pv = $('#frPreview'); if (pv && !S.fr.logo) { const m = me(); pv.innerHTML = teamBadge({ ...m, primary: S.fr.primary, secondary: S.fr.secondary, logoV: S.fr.logo === null ? 0 : m.logoV }, 64); } }
+  });
+  document.addEventListener('change', async e => {
+    const id = e.target.id;
+    if (id === 'setBudget') { const res = await call('room:settings', { budget: +e.target.value }); if (!res.ok) toast(res.error, 'error'); }
+    else if (id === 'setSeason') { const res = await call('room:settings', { season: e.target.value }); if (!res.ok) toast(res.error, 'error'); }
+    else if (id === 'chOpp') S.ch.to = e.target.value;
+    else if (id === 'chVenue') S.ch.venue = e.target.value;
+    else if (id === 'chPitch') S.ch.pitch = e.target.value;
+    else if (id === 'chWeather') S.ch.weather = e.target.value;
+    else if (id === 'chWhen') S.ch.minutes = +e.target.value;
+    else if (id === 'xiBat' && S.xi) S.xi.bat = e.target.value;
+    else if (id === 'xiBowl' && S.xi) S.xi.bowl = e.target.value;
+    else if (id === 'frLogo' && e.target.files[0]) {
+      try { ensureDraft().logo = await resizeLogo(e.target.files[0]); render(); } catch (err) { toast('Could not read that image.', 'error'); }
+    }
   });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
@@ -725,6 +1026,8 @@
     else if (id === 'joinTeam' || id === 'joinCode') actions.join($('[data-act="join"]'));
   });
 
+  Voice.init(socket, updateVoiceUI);
+  fetch('/api/meta').then(r => r.json()).then(m => { S.meta = m; if (!S.ch.venue && m.venues[0]) S.ch.venue = m.venues[0].name; if (S.room) render(); }).catch(() => {});
   render();
   // If the socket never connects (e.g. server cold-starting), keep the loader but say so.
   setTimeout(() => { if (!S.connected) setLoader(true, 'Waking up the server… free hosting can take up to a minute.'); }, 3500);

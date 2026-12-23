@@ -6,6 +6,7 @@ const express = require('express');
 const { Server } = require('socket.io');
 const { MemoryStore } = require('./src/store');
 const { register } = require('./src/handlers');
+const { createStore } = require('./src/db');
 
 /**
  * Build the app. Exported so tests can start isolated servers with fast timers.
@@ -22,19 +23,44 @@ function createServer(opts = {}) {
     cors: process.env.CORS_ORIGIN ? { origin: process.env.CORS_ORIGIN } : undefined
   });
   const store = new MemoryStore();
-  const stopSweep = register(io, store, opts.config || {});
+  const persist = createStore(opts.dbPath);
+  const stopSweep = register(io, store, opts.config || {}, persist);
 
   app.disable('x-powered-by');
   app.get('/healthz', (req, res) => res.json({ ok: true, rooms: store.size, uptime: process.uptime() }));
-  app.use(express.static(path.join(__dirname, 'public'), { maxAge: '5m' }));
+  const room = req => store.get(String(req.params.code || '').toUpperCase());
+  // static per-player data (stats, categories) - sent once per auction instead of on every state push
+  app.get('/api/pool/:code', (req, res) => {
+    const r = room(req);
+    if (!r) return res.status(404).json({ error: 'Room not found' });
+    res.set('Cache-Control', 'no-store');
+    res.json({ version: r.poolVersion, players: r.poolStatic });
+  });
+  app.get('/api/logo/:code/:id', (req, res) => {
+    const r = room(req), p = r && r.getPlayer(req.params.id);
+    if (!p || !p.logo) return res.status(404).end();
+    res.set({ 'Content-Type': p.logo.mime, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+    res.send(p.logo.buf);
+  });
+  const E = require('./src/engine/match');
+  const ipl = require('./src/iplData');
+  app.get('/api/meta', (req, res) => res.json({ venues: ipl.venues.map(v => ({ name: v.name, city: v.city, matches: v.matches, firstInnAvg: v.firstInnAvg, runRate: v.runRate })), pitches: Object.fromEntries(Object.entries(E.PITCHES).map(([k, v]) => [k, v.label])), seasons: ipl.seasons, attribution: ipl.attribution }));
+  app.get('/api/matches/:code', (req, res) => res.json(persist.listMatches(String(req.params.code).toUpperCase())));
+  app.get('/api/match/:id', (req, res) => {
+    const m = persist.getMatch(String(req.params.id).replace(/[^a-f0-9]/g, ''));
+    if (!m) return res.status(404).json({ error: 'Match not found' });
+    res.json(m);
+  });
+  app.get('/api/leaderboards/:code', (req, res) => res.json(persist.leaderboards(String(req.params.code).toUpperCase())));
+  app.use(express.static(path.join(__dirname, 'public'), { maxAge: 0, etag: true }));
   app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
   const close = () => new Promise(resolve => {
     stopSweep();
     store.values().forEach(r => r.destroy());
-    io.close(() => resolve());
+    io.close(() => { try { persist.close(); } catch (e) { /* ignore */ } resolve(); });
   });
-  return { app, server, io, store, close };
+  return { app, server, io, store, persist, close };
 }
 
 if (require.main === module) {
