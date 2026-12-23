@@ -145,6 +145,8 @@ function buildSeason(season, only) {
 
 // "Legends": every player is shown at his peak IPL season (2019+), so retired/famous names
 // (Dhoni, Gayle, de Villiers, Raina, Russell, Warner...) can be auctioned. Stats are still exact.
+// Household names kept even when their best season sits just under the quality bar.
+const ICONS = new Set(["MS Dhoni", "CH Gayle", "SK Raina", "RR Pant", "MA Starc", "PJ Cummins", "Kuldeep Yadav", "KD Karthik", "AB de Villiers", "DA Warner", "KA Pollard", "DJ Bravo", "SL Malinga"]);
 function buildLegends() {
   const lists = new Map();
   for (const p of Object.values(RAW.players)) {
@@ -159,7 +161,7 @@ function buildLegends() {
   let all = [];
   for (const [s, ps] of lists) all = all.concat(buildSeason(s, ps));
   all.sort((a, b) => b.impact - a.impact);
-  all = all.slice(0, 160);
+  all = all.filter(p => p.impact >= 600 || ICONS.has(p.name));
   all.sort((a, b) => b.impact - a.impact);
   all.forEach((p, i) => { const r = i / all.length; p.basePrice = r < 0.08 ? 200 : r < 0.2 ? 150 : r < 0.4 ? 100 : r < 0.7 ? 75 : 50; p.priceSource = 'simulation-tier'; });
   all.sort((a, b) => a.name.localeCompare(b.name));

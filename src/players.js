@@ -64,7 +64,8 @@ const RAW = [
 
 const COUNTRY_NAMES = {
   IND: 'India', AUS: 'Australia', ENG: 'England', RSA: 'South Africa', NZL: 'New Zealand',
-  WIN: 'West Indies', AFG: 'Afghanistan', PAK: 'Pakistan', SRI: 'Sri Lanka', BAN: 'Bangladesh'
+  WIN: 'West Indies', AFG: 'Afghanistan', PAK: 'Pakistan', SRI: 'Sri Lanka', BAN: 'Bangladesh',
+  ZIM: 'Zimbabwe', NEP: 'Nepal', IRE: 'Ireland'
 };
 
 const PLAYERS = RAW.map((r, i) => ({
