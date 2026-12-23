@@ -414,3 +414,31 @@ select.input { appearance: auto; }
   .th-controls .btn.small { flex: 1 1 auto; }
   .vpanel { right: 8px; left: 8px; width: auto; top: 58px; }
 }
+
+/* ---- bid strategy + bid-war drama ---- */
+#fx { position: fixed; inset: 0; z-index: 90; pointer-events: none; display: grid; align-content: center; justify-items: center; gap: 10px; }
+.fx-banner { font-size: clamp(30px, 8vw, 72px); font-weight: 900; letter-spacing: 1px; text-align: center; padding: 10px 28px; border-radius: 18px; background: rgba(5, 20, 12, .82); border: 2px solid var(--gold); color: var(--gold); text-shadow: 0 0 24px currentColor; animation: fxIn 1.9s cubic-bezier(.2, 1.4, .4, 1) both; }
+.fx-banner small { display: block; font-size: .32em; font-weight: 700; color: #fff; letter-spacing: 0; margin-top: 4px; text-shadow: none; }
+.fx-banner.red { color: #ff6b6f; border-color: #ff6b6f; }
+@keyframes fxIn { 0% { opacity: 0; transform: scale(.4) rotate(-4deg); } 12% { opacity: 1; transform: scale(1.12) rotate(1deg); } 22% { transform: scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: scale(1.06) translateY(-20px); } }
+.badges { display: flex; gap: 8px; flex-wrap: wrap; }
+.badge { font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 999px; background: rgba(246, 199, 68, .16); color: var(--gold); border: 1px solid rgba(246, 199, 68, .5); }
+.badge.red { background: rgba(255, 90, 95, .15); color: #ff8286; border-color: rgba(255, 90, 95, .5); }
+.badge.fire { background: linear-gradient(90deg, rgba(255, 90, 95, .25), rgba(246, 199, 68, .25)); color: #fff; border-color: #ff8a3d; animation: heartbeat .7s ease infinite; }
+.bid-panel.war { box-shadow: 0 0 0 2px #ff6b3d, 0 0 38px rgba(255, 107, 61, .45); animation: warGlow 1s ease infinite alternate; }
+@keyframes warGlow { from { box-shadow: 0 0 0 2px #ff6b3d, 0 0 18px rgba(255, 107, 61, .3); } to { box-shadow: 0 0 0 2px #ffb03d, 0 0 46px rgba(255, 176, 61, .6); } }
+.bid-panel.shake { animation: shake .35s; }
+@keyframes shake { 20% { transform: translateX(-5px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(3px); } }
+.going { min-height: 22px; text-align: center; font-weight: 900; font-size: 18px; color: #ff8286; letter-spacing: .5px; }
+.autobox { border: 1px dashed rgba(255, 255, 255, .22); border-radius: 12px; padding: 10px 12px; display: grid; gap: 6px; }
+.autobox.on { border-style: solid; border-color: var(--gold); display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(246, 199, 68, .08); }
+.autobox label { font-size: 12px; opacity: .8; font-weight: 700; }
+.autobox .input { min-width: 0; flex: 1; }
+.strat .chips.gaps { justify-content: flex-start; margin-top: 10px; }
+.chip.ok { background: rgba(25, 212, 111, .18); color: #5df0a0; }
+.chip.gap { background: rgba(255, 90, 95, .14); color: #ff8286; }
+.warnline { margin-top: 10px; font-size: 13px; color: #ffb03d; }
+.wl-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; padding: 3px 0; }
+.result-banner.sold h2 { animation: slam .7s cubic-bezier(.2, 1.6, .4, 1) both; }
+@keyframes slam { 0% { transform: scale(3) rotate(-8deg); opacity: 0; } 60% { transform: scale(.94) rotate(1deg); opacity: 1; } 100% { transform: scale(1) rotate(0); } }
+.grid.two { align-items: start; }

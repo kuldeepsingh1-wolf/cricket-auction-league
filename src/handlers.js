@@ -163,6 +163,10 @@ function register(io, store, roomConfig = {}, persist = null) {
     on('auction:start', act((room, p) => room.startAuction(p.id)));
     on('auction:next', act((room, p) => room.nextLot(p.id)));
     on('auction:bid', ({ amount }) => act((room, p) => room.placeBid(p.id, amount))());
+    on('auction:auto', ({ max }) => act((room, p) => room.setAuto(p.id, max))());
+    on('auction:watch', ({ playerId, max }) => act((room, p) => room.setWatch(p.id, playerId, max))());
+    on('auction:fast', act((room, p) => room.startFast(p.id)));
+    on('auction:fastStop', act((room, p) => room.stopFast(p.id)));
     on('auction:reauction', act((room, p) => room.reauction(p.id)));
     on('auction:finish', act((room, p) => room.finishAuction(p.id)));
     on('tournament:start', act((room, p) => room.startTournament(p.id)));

@@ -266,8 +266,13 @@ class Room {
     if (this.config.POOL_SIZE > 0) this.pool = shuffle(this.pool).slice(0, this.config.POOL_SIZE);
     this.poolStatic = this.pool.map(p => this.staticPlayer(p));
     this.poolVersion++;
-    this.queue = shuffle(this.pool.map(p => p.id));
-    this.players.forEach(p => { p.purse = this.settings.budget; p.squad = []; });
+    // Marquee set: the ~10% best players (by real impact) go under the hammer first.
+    const nMarq = this.pool.some(p => p.impact) ? Math.min(10, Math.floor(this.pool.length / 10)) : 0;
+    const byImpact = [...this.pool].sort((a, b) => (b.impact || 0) - (a.impact || 0)).slice(0, nMarq).map(p => p.id);
+    this.marquee = new Set(byImpact);
+    this.queue = shuffle(byImpact).concat(shuffle(this.pool.map(p => p.id).filter(id => !this.marquee.has(id))));
+    this.fast = false; clearTimeout(this.fastTimer); this.recalls = 0;
+    this.players.forEach(p => { p.purse = this.settings.budget; p.squad = []; p.watch = {}; });
     this.history = [];
     this.lot = null;
     this.lastResult = null;
@@ -285,8 +290,16 @@ class Room {
     if (err) return err;
     if (this.phase !== 'auction') return fail('The auction is not running.');
     if (this.lot) return fail('A player is already on the block.');
+    if (this.fast) return fail('The accelerated round brings up players automatically.');
     if (!this.queue.length) return fail('No more players in the queue.');
+    this.startLot();
+    return { ok: true };
+  }
 
+  firstWindow() { return this.fast ? this.config.FAST_FIRST_MS || 6000 : this.config.FIRST_TIMER_MS; }
+  bidWindow() { return this.fast ? this.config.FAST_BID_MS || 4000 : this.config.BID_TIMER_MS; }
+
+  startLot() {
     const id = this.queue.shift();
     const p = this.getPoolPlayer(id);
     const now = Date.now();
@@ -299,16 +312,23 @@ class Room {
       nextBid: p.basePrice,
       version: 0,
       startedAt: now,
-      window: this.config.FIRST_TIMER_MS,
-      endsAt: now + this.config.FIRST_TIMER_MS
+      window: this.firstWindow(),
+      endsAt: now + this.firstWindow(),
+      bids: 0, bidderIds: [], autos: {}, marquee: this.marquee.has(id)
     };
     this.lastResult = null;
+    // watchlist entries with a max bid become auto-bids for this lot
+    const watchers = [];
+    this.players.forEach(t => {
+      if (t.watch && t.watch[id] !== undefined) watchers.push(t.id);
+      if (t.watch && t.watch[id] > 0) this.lot.autos[t.id] = t.watch[id];
+    });
     this.armTimer();
-    this.log('lot', `Lot #${this.lot.n}: ${p.name} (${p.role}, ${p.country}) - base ${formatMoney(p.basePrice)}`);
-    this.emit({ type: 'lot', playerId: id });
+    this.log('lot', `${this.lot.marquee ? '⭐ MARQUEE: ' : ''}Lot #${this.lot.n}: ${p.name} (${p.role}, ${p.country}) - base ${formatMoney(p.basePrice)}`);
+    this.emit({ type: 'lot', playerId: id, marquee: this.lot.marquee, watchers });
+    this.runAutos();
     this.touch();
     this.notify();
-    return { ok: true };
   }
 
   armTimer() {
@@ -349,18 +369,120 @@ class Room {
       return fail(`You must keep ${formatMoney(reserve)} in reserve to fill your minimum squad of ${this.config.MIN_SQUAD}.`);
     }
 
-    lot.bid = amount;
-    lot.bidderId = pid;
-    lot.nextBid = amount + this.config.INCREMENT;
-    lot.version++;
-    lot.window = this.config.BID_TIMER_MS;
-    lot.endsAt = now + lot.window;
-    this.armTimer();
-    this.log('bid', `${team.team} bid ${formatMoney(amount)} for ${p.name}`);
-    this.emit({ type: 'bid', playerId: p.id, bidderId: pid, amount });
+    this.applyBid(team, amount, false);
+    this.runAutos();
     this.touch();
     this.notify();
     return { ok: true };
+  }
+
+  applyBid(team, amount, auto) {
+    const lot = this.lot, p = this.getPoolPlayer(lot.playerId);
+    lot.bid = amount;
+    lot.bidderId = team.id;
+    lot.nextBid = amount + this.config.INCREMENT;
+    lot.version++;
+    lot.bids++;
+    if (!lot.bidderIds.includes(team.id)) lot.bidderIds.push(team.id);
+    lot.window = this.bidWindow();
+    lot.endsAt = Date.now() + lot.window;
+    this.armTimer();
+    this.log('bid', `${team.team} ${auto ? 'auto-bid' : 'bid'} ${formatMoney(amount)} for ${p.name}`);
+    this.emit({ type: 'bid', playerId: p.id, bidderId: team.id, amount, auto: !!auto, bids: lot.bids });
+  }
+
+  /** Why this team cannot bid `amount` right now (null when it can). */
+  bidBlock(team, amount) {
+    const lot = this.lot;
+    if (team.squad.includes(lot.playerId)) return 'owned';
+    if (team.squad.length >= this.config.MAX_SQUAD) return 'squad full';
+    if (amount > team.purse) return 'purse';
+    if (amount + this.reserveFor(team) > team.purse) return 'reserve';
+    return null;
+  }
+
+  /** Proxy bidding: auto-bidders answer until nobody can (or wants to) go higher. */
+  runAutos() {
+    const lot = this.lot;
+    if (!lot) return;
+    for (let i = 0; i < 400; i++) {
+      if (Date.now() >= lot.endsAt) return;
+      let best = null;
+      for (const [id, max] of Object.entries(lot.autos)) {
+        if (String(id) === String(lot.bidderId) || max < lot.nextBid) continue;
+        const team = this.getPlayer(id);
+        if (!team || this.bidBlock(team, lot.nextBid)) continue;
+        if (!best || max > best.max) best = { team, max };
+      }
+      if (!best) return;
+      this.applyBid(best.team, lot.nextBid, true);
+    }
+  }
+
+  /** Set (max > 0) or clear (max = 0) my auto-bid ceiling for the player on the block. */
+  setAuto(pid, max) {
+    const team = this.getPlayer(pid);
+    if (!team) return fail('You are not in this room.');
+    if (this.phase !== 'auction' || !this.lot) return fail('There is no player on the block.');
+    if (!Number.isInteger(max) || max < 0 || max > team.purse) return fail('Pick a ceiling within your purse.');
+    if (Date.now() >= this.lot.endsAt) return fail('Bidding has closed for this player.');
+    if (max === 0) delete this.lot.autos[pid]; else this.lot.autos[pid] = max;
+    if (max > 0) this.log('info', `${team.team} is bidding on autopilot.`);
+    this.runAutos();
+    this.touch();
+    this.notify();
+    return { ok: true };
+  }
+
+  /** Watchlist: max = null removes, 0 just stars the player, > 0 also auto-bids up to max when he comes up. */
+  setWatch(pid, playerId, max) {
+    const team = this.getPlayer(pid);
+    if (!team) return fail('You are not in this room.');
+    if (this.phase !== 'auction') return fail('The auction is not running.');
+    const p = this.getPoolPlayer(playerId);
+    if (!p) return fail('Unknown player.');
+    team.watch = team.watch || {};
+    if (max === null || max === undefined) { delete team.watch[playerId]; }
+    else {
+      if (p.status === 'sold') return fail('That player is already sold.');
+      if (!Number.isInteger(max) || max < 0 || max > team.purse) return fail('Pick a ceiling within your purse.');
+      if (Object.keys(team.watch).length >= 30 && team.watch[playerId] === undefined) return fail('Watchlist is full (30).');
+      team.watch[playerId] = max;
+    }
+    this.touch();
+    this.notify();
+    return { ok: true };
+  }
+
+  /** Host event: rapid-fire round for everything left in the queue. */
+  startFast(pid) {
+    const err = this.requireHost(pid);
+    if (err) return err;
+    if (this.phase !== 'auction') return fail('The auction is not running.');
+    if (this.lot) return fail('Wait until the current player is resolved.');
+    if (this.fast) return fail('The accelerated round is already running.');
+    if (!this.queue.length) return fail('No players left in the queue for an accelerated round.');
+    this.fast = true;
+    this.log('info', `⚡ ACCELERATED ROUND! ${this.queue.length} players, short timers, no waiting.`);
+    this.emit({ type: 'fast_start' });
+    this.startLot();
+    return { ok: true };
+  }
+
+  stopFast(pid) {
+    const err = this.requireHost(pid);
+    if (err) return err;
+    if (!this.fast) return fail('No accelerated round is running.');
+    this.endFast('The host ended the accelerated round.');
+    this.touch(); this.notify();
+    return { ok: true };
+  }
+
+  endFast(msg) {
+    this.fast = false;
+    clearTimeout(this.fastTimer);
+    this.log('info', msg);
+    this.emit({ type: 'fast_end' });
   }
 
   resolveLot(version) {
@@ -374,6 +496,7 @@ class Room {
       buyer.purse -= lot.bid;
       buyer.squad.push(p.id);
       p.status = 'sold';
+      this.players.forEach(t => { if (t.watch) delete t.watch[p.id]; });
       p.price = lot.bid;
       p.teamId = buyer.id;
       this.history.push({ n: lot.n, playerId: p.id, result: 'sold', price: lot.bid, teamId: buyer.id, at: Date.now() });
@@ -391,6 +514,12 @@ class Room {
 
     const unsold = this.pool.filter(x => x.status === 'unsold').length;
     if (!this.queue.length && !unsold) this.completeAuction();
+    else if (this.fast) {
+      if (this.queue.length) {
+        clearTimeout(this.fastTimer);
+        this.fastTimer = setTimeout(() => { if (this.fast && !this.lot && this.phase === 'auction' && this.queue.length) { this.startLot(); } }, this.config.FAST_GAP_MS || 2500);
+      } else this.endFast('Accelerated round complete.');
+    }
     this.touch();
     this.notify();
   }
@@ -421,10 +550,17 @@ class Room {
     if (this.queue.length) return fail('There are still players left in the queue.');
     const unsold = this.pool.filter(p => p.status === 'unsold');
     if (!unsold.length) return fail('There are no unsold players.');
-    unsold.forEach(p => { p.status = 'available'; });
+    unsold.forEach(p => {
+      p.status = 'available';
+      p.basePrice = Math.max(this.config.MIN_BASE, Math.round(p.basePrice * 0.8 / this.config.INCREMENT) * this.config.INCREMENT);
+    });
+    this.recalls = (this.recalls || 0) + 1;
+    this.poolStatic = this.pool.map(x => this.staticPlayer(x));
+    this.poolVersion++;
     this.queue = shuffle(unsold.map(p => p.id));
     this.lastResult = null;
-    this.log('info', `Re-auctioning ${unsold.length} unsold player${unsold.length === 1 ? '' : 's'}.`);
+    this.log('info', `Unsold recall #${this.recalls}: ${unsold.length} player${unsold.length === 1 ? '' : 's'} back on the block with base prices cut by 20%.`);
+    this.emit({ type: 'recall', n: this.recalls });
     this.touch();
     this.notify();
     return { ok: true };
@@ -435,6 +571,7 @@ class Room {
     if (err) return err;
     if (this.phase !== 'auction') return fail('The auction is not running.');
     if (this.lot) return fail('Wait until the current player is resolved.');
+    this.fast = false; clearTimeout(this.fastTimer);
     this.completeAuction();
     this.touch();
     this.notify();
@@ -523,6 +660,9 @@ class Room {
     if (err) return err;
     if (this.phase !== 'finished' && this.phase !== 'auction_done') return fail('Finish the current game first.');
     clearTimeout(this.timer);
+    clearTimeout(this.fastTimer);
+    this.fast = false;
+    this.players.forEach(p => { p.watch = {}; });
     this.phase = 'lobby';
     this.pool = [];
     this.queue = [];
@@ -576,7 +716,7 @@ class Room {
       serverNow: Date.now(),
       rules: {
         minPlayers: c.MIN_PLAYERS, maxPlayers: c.MAX_PLAYERS, budget: this.settings.budget, increment: c.INCREMENT,
-        maxSquad: c.MAX_SQUAD, minSquad: c.MIN_SQUAD, firstTimer: c.FIRST_TIMER_MS, bidTimer: c.BID_TIMER_MS
+        maxSquad: c.MAX_SQUAD, minSquad: c.MIN_SQUAD, minBase: c.MIN_BASE, firstTimer: c.FIRST_TIMER_MS, bidTimer: c.BID_TIMER_MS
       },
       teams: this.players.map(p => this.publicTeam(p)),
       settings: { ...this.settings, seasons: ipl.seasons, source: c.PLAYER_SOURCE },
@@ -585,8 +725,13 @@ class Room {
       matches: this.hub.state(),
       lot: this.lot && {
         n: this.lot.n, playerId: this.lot.playerId, bid: this.lot.bid, bidderId: this.lot.bidderId,
-        nextBid: this.lot.nextBid, endsAt: this.lot.endsAt, window: this.lot.window
+        nextBid: this.lot.nextBid, endsAt: this.lot.endsAt, window: this.lot.window,
+        bids: this.lot.bids, bidders: this.lot.bidderIds.length, marquee: this.lot.marquee,
+        myAuto: this.lot.autos[pid] || 0, autoCount: Object.keys(this.lot.autos).length
       },
+      fast: !!this.fast, recalls: this.recalls || 0,
+      watch: (this.getPlayer(pid) || {}).watch || {},
+      recordPrice: this.pool.reduce((m, p) => p.status === 'sold' && p.price > m.price ? { price: p.price, playerId: p.id, teamId: p.teamId } : m, { price: 0 }),
       lastResult: this.lastResult,
       queueLeft: this.queue.length,
       unsoldCount: this.pool.filter(p => p.status === 'unsold').length,
@@ -613,6 +758,7 @@ class Room {
   destroy() {
     this.hub.destroy();
     clearTimeout(this.timer);
+    clearTimeout(this.fastTimer);
     clearTimeout(this.hostTimer);
   }
 }

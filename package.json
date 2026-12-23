@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node test/flow.test.js && node test/engine.test.js && node test/matches.test.js"
+    "test": "node test/flow.test.js && node test/engine.test.js && node test/matches.test.js && node test/auction.test.js"
   },
   "engines": {
     "node": ">=18"

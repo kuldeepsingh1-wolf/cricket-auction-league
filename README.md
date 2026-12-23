@@ -5,6 +5,9 @@ Node/Express/Socket.IO server, vanilla JS client, SQLite persistence.
 
 ## Features
 - **Real IPL player pool** (2019–2026 seasons) with stats computed from Cricsheet ball-by-ball data. Nothing is invented; per-season and career stats are shown on each player.
+- **Bid strategy**: auto-bid ceiling per lot (proxy bidding), watchlist with optional auto-bid ceilings, max-safe-bid and squad-balance meter.
+- **Auction events**: marquee set first, host-triggered accelerated round, unsold recall with 20% base-price cut.
+- **Bid-war drama**: bidding-war badge and glow, price-milestone banners, going once/twice, record-buy banner, hammer animation.
 - **Auction**: ₹ budget configurable by host (30–300 Cr), live bidding, server-authoritative (no duplicate/raced bids), reconnect restores state.
 - **Custom franchises**: name, owner, logo upload, jersey colours.
 - **Ball-by-ball T20 engine** (2 innings, powerplay/death, extras, free hits, super over) driven by real outcome histograms, pitch, venue, weather, form, pressure, strategy, fatigue.

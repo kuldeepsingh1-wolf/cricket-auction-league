@@ -87,6 +87,8 @@
       this.tone(160, .12, 'sine', .35, .2, 60);
       [523, 659, 784, 1046].forEach((f, i) => this.tone(f, .3, 'triangle', .14, .45 + i * .1));
     },
+    war(level) { const f = 420 + Math.min(level, 14) * 38; this.tone(f, .08, 'sawtooth', .08); this.tone(f * 1.5, .1, 'square', .06, .06); },
+    milestone() { [659, 784, 988, 1318].forEach((f, i) => this.tone(f, .22, 'triangle', .17, i * .09)); },
     unsold() { this.tone(300, .35, 'sawtooth', .08, 0, 140); },
     done() { [523, 523, 523, 698, 659, 698, 784].forEach((f, i) => this.tone(f, .28, 'triangle', .15, i * .17)); },
     win() { [392, 523, 659, 784, 1046, 784, 1046, 1318].forEach((f, i) => this.tone(f, .3, 'triangle', .16, i * .15)); },
@@ -116,6 +118,17 @@
     el.textContent = msg;
     $('#toasts').appendChild(el);
     setTimeout(() => { el.style.transition = 'opacity .3s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 320); }, ms);
+  }
+
+  /** Big centre-screen banner for drama moments (bid wars, price milestones, records, events). */
+  function fx(text, cls = '', ms = 1900) {
+    const host = $('#fx') || (() => { const d = document.createElement('div'); d.id = 'fx'; document.body.appendChild(d); return d; })();
+    const el = document.createElement('div');
+    el.className = 'fx-banner ' + cls;
+    el.innerHTML = text;
+    host.appendChild(el);
+    while (host.children.length > 3) host.firstChild.remove();
+    setTimeout(() => el.remove(), ms);
   }
 
   function confirmBox({ title, text, ok = 'Confirm', danger = false }) {
@@ -192,6 +205,7 @@
     }));
     S.offset = st.serverNow - Date.now();
     S.room = st;
+    if (S.maxSold === undefined) S.maxSold = (st.recordPrice && st.recordPrice.price) || 0;
     Voice.setMe(st.you);
     setLoader(false);
     if (st.phase !== (prev && prev.phase)) {
@@ -209,14 +223,29 @@
     const team = id => (r.teams.find(t => t.id === id) || {}).team || 'A team';
     const pl = id => (r.pool.find(p => p.id === id) || {}).name || 'the player';
     switch (e.type) {
-      case 'lot': Sound.lot(); break;
+      case 'lot':
+        Sound.lot(); S.lotLastBid = 0; S.warShown = false;
+        if (e.marquee) fx('⭐ MARQUEE PLAYER', 'gold');
+        if ((e.watchers || []).includes(me)) toast(`${pl(e.playerId)} from your watchlist is on the block!`, 'gold', 4500);
+        break;
+      case 'fast_start': Sound.done(); fx('⚡ ACCELERATED ROUND', 'red', 2400); break;
+      case 'fast_end': toast('Accelerated round is over.', ''); break;
+      case 'recall': Sound.lot(); fx('↻ UNSOLD RECALL<small>base prices cut by 20%</small>', 'gold', 2400); break;
       case 'bid':
-        Sound.bid();
+        if (e.bids >= 5) Sound.war(e.bids); else Sound.bid();
+        {
+          const prev = S.lotLastBid || 0; S.lotLastBid = e.amount;
+          if (Math.floor(e.amount / 500) > Math.floor(prev / 500)) { Sound.milestone(); fx(`${fmt(Math.floor(e.amount / 500) * 500)} CROSSED!`, 'gold'); }
+          if (e.bids === 6 && !S.warShown) { S.warShown = true; fx('🔥 BIDDING WAR!', 'red'); }
+          const pn = $('.bid-panel'); if (pn) { pn.classList.remove('shake'); void pn.offsetWidth; pn.classList.add('shake'); }
+        }
         if (e.bidderId !== me && r.lot && S.prevBidder === me) toast(`You were outbid by ${team(e.bidderId)} at ${fmt(e.amount)}!`, 'gold');
         S.prevBidder = e.bidderId;
         break;
       case 'sold':
         Sound.sold(); S.prevBidder = null;
+        if (S.maxSold !== undefined && e.price > S.maxSold) { fx(`🏆 RECORD BUY<small>${esc(pl(e.playerId))} · ${fmt(e.price)}</small>`, 'gold', 2600); }
+        if (e.price > (S.maxSold || 0)) S.maxSold = e.price;
         if (e.teamId === me) toast(`You won ${pl(e.playerId)} for ${fmt(e.price)}!`, 'success', 5000);
         break;
       case 'unsold': Sound.unsold(); S.prevBidder = null; break;
@@ -296,7 +325,7 @@
     const keep = document.activeElement && document.activeElement.id;
     root.innerHTML = topbar() + `<main class="shell">${body}</main>` + nav;
     if (r && r.phase === 'finished' && S.showChamp) root.insertAdjacentHTML('beforeend', championScreen());
-    if (keep) { const el = document.getElementById(keep); if (el) el.focus(); }
+    if (keep) { const el = document.getElementById(keep); if (el) { el.focus(); try { const n = el.value.length; el.setSelectionRange(n, n); } catch (err) { /* not a text input */ } } }
     tickTimer(true);
     if (r && r.phase !== 'lobby' && S.tab === 'players') renderPoolGrid();
   }
@@ -439,6 +468,52 @@
     return `<div class="feed ${tall ? 'tall' : ''}">${items.map(f => `<div class="feed-item ${esc(f.type)}"><time>${timeStr(f.t)}</time>${esc(f.text)}</div>`).join('') || '<div class="muted">Nothing yet.</div>'}</div>`;
   }
 
+  /* ---- bid strategy ---- */
+  const crToLakh = v => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : NaN; };
+  function autoBox(lot, p) {
+    const r = S.room, mine = me();
+    if (!mine || r.phase !== 'auction') return '';
+    const watched = r.watch && r.watch[p.id] !== undefined;
+    if (lot.myAuto > 0) {
+      return `<div class="autobox on"><div><b>🤖 Auto-bid ON</b> up to <b class="gold">${fmt(lot.myAuto)}</b><div class="muted" style="font-size:12px">I'll answer every outbid for you.</div></div>
+        <button class="btn ghost small" data-act="autoClear">Cancel</button></div>`;
+    }
+    return `<div class="autobox"><label for="autoCr">🤖 Auto-bid ceiling (₹ Cr)</label>
+      <div class="row" style="gap:8px"><input class="input" id="autoCr" type="text" inputmode="decimal" placeholder="e.g. ${Math.max(1, Math.ceil(lot.nextBid / 100) + 2)}" value="${esc(S.autoCr || '')}" autocomplete="off">
+      <button class="btn primary small" data-act="autoSet">Set</button>
+      <button class="btn ghost small" data-act="watchToggle" data-id="${p.id}" title="Star this player">${watched ? '★' : '☆'}</button></div></div>`;
+  }
+  function squadGaps(mine) {
+    const r = S.room;
+    const ps = mine.squad.map(id => poolById(id)).filter(Boolean);
+    const has = f => ps.filter(f).length;
+    const checks = [
+      ['Keeper', has(p => p.role === 'Wicketkeeper' || (p.categories || []).includes('Wicketkeeper')), 1],
+      ['Openers', has(p => (p.categories || []).includes('Opener')), 2],
+      ['Bowling options', has(p => p.role === 'Bowler' || p.role === 'All-rounder'), 5],
+      ['Fast bowlers', has(p => (p.categories || []).some(c => /fast|swing/i.test(c))), 2],
+      ['Spinners', has(p => (p.categories || []).some(c => /spin/i.test(c))), 1]
+    ];
+    return checks;
+  }
+  function strategyCard() {
+    const r = S.room, mine = me();
+    if (!mine || r.phase !== 'auction') return '';
+    const left = Math.max(0, r.rules.minSquad - mine.squad.length);
+    const reserve = Math.max(0, left - 1) * (r.rules.minBase || 50);
+    const safe = Math.max(0, mine.purse - reserve);
+    const gaps = squadGaps(mine);
+    const watch = Object.entries(r.watch || {}).map(([id, max]) => ({ p: poolById(+id), max })).filter(x => x.p);
+    const slots = r.rules.maxSquad - mine.squad.length;
+    return `<div class="card strat"><h3>🧠 Strategy</h3>
+      <div class="mini-stats"><div><b class="gold">${fmt(safe)}</b><span>Max safe bid</span></div><div><b>${left}</b><span>Min slots left</span></div><div><b>${slots}</b><span>Room in squad</span></div></div>
+      ${safe < (r.lot ? r.lot.nextBid : 0) ? '<div class="warnline">⚠ You can no longer afford the next bid without breaking your minimum squad.</div>' : ''}
+      <div class="chips gaps">${gaps.map(([n, have, need]) => `<span class="chip ${have >= need ? 'ok' : 'gap'}" title="${have} of ${need} wanted">${have >= need ? '✓' : '✗'} ${esc(n)} ${have}/${need}</span>`).join('')}</div>
+      <div class="bid-label" style="margin-top:12px">Watchlist ${watch.length ? '(' + watch.length + ')' : ''}</div>
+      ${watch.length ? watch.slice(0, 8).map(w => `<div class="wl-row"><span>${w.p.status === 'sold' ? '✓ ' : ''}${esc(w.p.name)} <span class="muted">${w.max ? '· auto ' + fmt(w.max) : ''}</span></span><button class="btn ghost small" data-act="wlRemove" data-id="${w.p.id}">✕</button></div>`).join('') + (watch.length > 8 ? `<div class="muted" style="font-size:12px">+${watch.length - 8} more</div>` : '') : '<div class="muted" style="font-size:13px">Open a player in the Players tab and press ☆ to track them. Add a ceiling to auto-bid when they come up.</div>'}
+    </div>`;
+  }
+
   function viewAuction() {
     const r = S.room, host = isHost(), lot = r.lot;
     let stage = '';
@@ -464,16 +539,19 @@
           ${statLine(p)}<button class="btn ghost small" data-act="pinfo" data-id="${p.id}" style="margin-top:8px">Full stats</button>
           <div class="mini-stats" style="margin-top:14px"><div><b>${fmt(p.basePrice)}</b><span>Base</span></div><div><b>${r.queueLeft}</b><span>Still to come</span></div><div><b>${r.pool.filter(x => x.status === 'sold').length}</b><span>Sold so far</span></div></div>
         </div>
-        <div class="card bid-panel">
+        <div class="card bid-panel ${lot.bids >= 6 && lot.bidders >= 2 ? 'war' : ''}">
+          ${lot.marquee || r.fast || (lot.bids >= 6 && lot.bidders >= 2) ? `<div class="badges">${lot.marquee ? '<span class="badge gold">⭐ MARQUEE</span>' : ''}${r.fast ? '<span class="badge red">⚡ ACCELERATED</span>' : ''}${lot.bids >= 6 && lot.bidders >= 2 ? `<span class="badge fire">🔥 BIDDING WAR · ${lot.bids} bids</span>` : ''}</div>` : ''}
           <div class="bid-top">
             <div><div class="bid-label">${lot.bidderId ? 'Current bid' : 'Starting price'}</div>
               <div class="bid-amount" id="bidAmt">${fmt(lot.bidderId ? lot.bid : p.basePrice)}</div></div>
             <div class="timer" id="timer"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42" fill="none" stroke-width="9"/><circle class="prog" id="timerProg" cx="50" cy="50" r="42" fill="none" stroke-width="9" stroke-linecap="round" stroke-dasharray="263.9" stroke-dashoffset="0"/></svg><b id="timerNum">--</b></div>
           </div>
+          <div class="going" id="going"></div>
           <div><div class="bid-label">Highest bidder</div>
             <div class="bidder">${bidder ? `${teamDot(bidder.id)} ${esc(bidder.team)}${bidder.id === r.you ? ' <span class="gold">(you)</span>' : ''}` : '<span class="muted">No bids yet</span>'}</div></div>
           <button class="btn gold bid-btn block" data-act="bid" ${bs.can ? '' : 'disabled'}>${esc(bs.label)}</button>
           <div class="bid-hint">${esc(bs.hint || '')}</div>
+          ${autoBox(lot, p)}
         </div>
       </div>`;
     } else {
@@ -492,7 +570,9 @@
       }
       const controls = host
         ? `<div class="host-controls">
-            ${r.queueLeft ? '<button class="btn primary" data-act="next">▶ Next player</button>' : ''}
+            ${r.queueLeft && !r.fast ? '<button class="btn primary" data-act="next">▶ Next player</button>' : ''}
+            ${r.queueLeft && !r.fast ? `<button class="btn ghost" data-act="fast" title="Short timers, players roll on automatically">⚡ Accelerated round</button>` : ''}
+            ${r.fast ? '<button class="btn ghost" data-act="fastStop">⏹ End accelerated round</button>' : ''}
             ${!r.queueLeft && r.unsoldCount ? `<button class="btn gold" data-act="reauction">↻ Re-auction ${r.unsoldCount} unsold</button>` : ''}
             <button class="btn ghost" data-act="finish">Finish auction</button></div>`
         : '<p class="muted center">Waiting for the host to bring up the next player…</p>';
@@ -502,8 +582,9 @@
     }
     return `<div class="auction-layout">
       <div class="stage">${stage}
-        ${lot && host ? '<div class="muted center" style="font-size:13px">Host: you can bring up the next player once this lot is resolved.</div>' : ''}</div>
+        ${lot && host ? `<div class="muted center" style="font-size:13px">${r.fast ? '<button class="btn ghost small" data-act="fastStop">⏹ End accelerated round</button>' : 'Host: you can bring up the next player once this lot is resolved.'}</div>` : ''}</div>
       <aside class="grid">
+        ${strategyCard()}
         <div class="card"><h3>Team purses</h3>${purseList()}</div>
         <div class="card"><h3>Live activity</h3>${feedList(12)}</div>
       </aside></div>`;
@@ -551,7 +632,7 @@
       const st = live ? '<span class="gold">ON THE BLOCK</span>'
         : p.status === 'sold' ? `<span class="green">SOLD ${fmt(p.price)}</span><div class="meta">${esc(teamName(p.teamId))}</div>`
         : p.status === 'unsold' ? '<span class="red">UNSOLD</span>' : '<span class="muted">AVAILABLE</span>';
-      return `<div class="pcard ${live ? 'live' : p.status}" data-act="pinfo" data-id="${p.id}" style="cursor:pointer"><div class="av">${avatar(p)}</div><div class="nm">${esc(p.name)}</div>
+      return `<div class="pcard ${live ? 'live' : p.status}" data-act="pinfo" data-id="${p.id}" style="cursor:pointer"><div class="av">${avatar(p)}</div><div class="nm">${r.watch && r.watch[p.id] !== undefined ? '★ ' : ''}${esc(p.name)}</div>
         <div class="meta">${esc((p.categories && p.categories.length ? p.categories.slice(0, 2).join(' · ') : p.role))}</div><div class="meta">${esc(p.country)}</div><div class="meta">Base ${fmt(p.basePrice)}</div><div class="st">${st}</div></div>`;
     }).join('') || '<div class="muted">No players match.</div>';
   }
@@ -657,8 +738,18 @@
       <div class="muted" style="font-size:13px;margin-top:6px">${esc(p.country)} · base ${fmt(p.basePrice)} <span title="Simulation tier derived from recent performance - not a real auction price">(sim tier)</span></div></div></div>
       ${st ? `<div style="overflow-x:auto;margin-top:12px"><table class="table sc"><thead><tr><th></th><th>M</th><th>Runs</th><th>Avg</th><th>SR</th><th>HS</th><th>4s/6s</th><th>Wkts</th><th>Econ</th><th>Best</th></tr></thead><tbody>${row('IPL ' + esc(S2), st.season)}${row('Career', st.career)}</tbody></table></div>` : ''}
       <p class="muted" style="font-size:12px">Stats are computed from real IPL ball-by-ball data (Cricsheet.org, ODC-By). Categories are derived from batting position, stumpings and overs bowled; bowling style and nationality are curated.</p>
+      ${S.room.phase === 'auction' && p.status !== 'sold' ? `<div class="autobox" style="margin-top:10px"><label for="wlCr">Watchlist ceiling (₹ Cr, optional - auto-bids when he comes up)</label><div class="row" style="gap:8px"><input class="input" id="wlCr" type="text" inputmode="decimal" placeholder="e.g. 6" value="${S.room.watch && S.room.watch[p.id] ? esc(S.room.watch[p.id] / 100) : ''}"><button class="btn gold small" data-w="add">${S.room.watch && S.room.watch[p.id] !== undefined ? '★ Update' : '☆ Watch'}</button>${S.room.watch && S.room.watch[p.id] !== undefined ? '<button class="btn ghost small" data-w="del">Remove</button>' : ''}</div></div>` : ''}
       <div class="actions"><button class="btn primary" data-x="1">Close</button></div></div>`;
-    back.addEventListener('click', e => { if (e.target === back || e.target.closest('[data-x]')) back.remove(); });
+    back.addEventListener('click', async e => {
+      const w = e.target.closest('[data-w]');
+      if (w) {
+        const max = w.dataset.w === 'del' ? null : (crToLakh((back.querySelector('#wlCr') || {}).value) || 0);
+        const res = await call('auction:watch', { playerId: p.id, max: Number.isNaN(max) ? 0 : max });
+        if (!res.ok) toast(res.error, 'error'); else { toast(max === null ? 'Removed from watchlist.' : 'On your watchlist.', 'success'); back.remove(); }
+        return;
+      }
+      if (e.target === back || e.target.closest('[data-x]')) back.remove();
+    });
     $('#modal-root').appendChild(back);
   }
 
@@ -837,6 +928,8 @@
     num.textContent = sec;
     prog.style.strokeDashoffset = String(263.9 * (1 - Math.min(1, msLeft / r.lot.window)));
     box.classList.toggle('low', sec <= 3 && msLeft > 0);
+    const going = $('#going');
+    if (going) going.textContent = r.lot.bidderId && msLeft > 0 ? (sec === 3 ? 'Going once…' : sec === 2 ? 'Going twice…' : sec <= 1 ? 'Final call!' : '') : '';
     if (sec !== lastSec) {
       if (!force && sec <= 3 && sec > 0) Sound.tick();
       lastSec = sec;
@@ -909,6 +1002,20 @@
       run(btn, 'auction:bid', { amount: lot.nextBid });
     },
     reauction(btn) { run(btn, 'auction:reauction'); },
+    fast(btn) { run(btn, 'auction:fast'); },
+    fastStop(btn) { run(btn, 'auction:fastStop'); },
+    autoSet(btn) {
+      const max = crToLakh(S.autoCr);
+      if (!(max > 0)) return toast('Type a ceiling in crore, e.g. 8 or 7.5', 'error');
+      run(btn, 'auction:auto', { max }).then(res => { if (res && res.ok) { S.autoCr = ''; toast(`Auto-bid set up to ${fmt(max)}.`, 'success'); } });
+    },
+    autoClear(btn) { run(btn, 'auction:auto', { max: 0 }); },
+    watchToggle(btn) {
+      const id = +btn.dataset.id, on = S.room.watch && S.room.watch[id] !== undefined;
+      const max = crToLakh(S.autoCr);
+      run(btn, 'auction:watch', { playerId: id, max: on ? null : (max > 0 ? max : 0) });
+    },
+    wlRemove(btn) { run(btn, 'auction:watch', { playerId: +btn.dataset.id, max: null }); },
     async finish(btn) {
       if (!await confirmBox({ title: 'Finish the auction?', text: 'Any players still in the queue or unsold stay unsold. This cannot be undone.', ok: 'Finish auction', danger: true })) return;
       run(btn, 'auction:finish');
@@ -998,6 +1105,8 @@
     if (id === 'createTeam') S.form.createTeam = e.target.value;
     else if (id === 'joinTeam') S.form.joinTeam = e.target.value;
     else if (id === 'joinCode') { S.form.code = e.target.value.toUpperCase(); e.target.value = S.form.code; }
+    else if (id === 'autoCr') S.autoCr = e.target.value;
+    else if (id === 'wlCr') S.wlCr = e.target.value;
     else if (id === 'poolSearch') { S.pf.q = e.target.value; renderPoolGrid(); }
     else if (id === 'frTeam') ensureDraft().team = e.target.value;
     else if (id === 'frOwner') ensureDraft().owner = e.target.value;
