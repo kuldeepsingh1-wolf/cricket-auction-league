@@ -445,3 +445,18 @@ select.input { appearance: auto; }
 
 .po-title { margin: 18px 0 8px; font-size: 18px; }
 .po-seeds { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+
+/* ---- 3D stadium (match theatre) ---- */
+.st3d { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 68vh; background: #05100a; border-radius: 14px; overflow: hidden; border: 1px solid rgba(255,255,255,.1); margin-bottom: 12px; }
+.st3d canvas { width: 100%; height: 100%; display: block; }
+.st3d-hud { position: absolute; left: 0; right: 0; top: 0; padding: 10px 12px; pointer-events: none; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.st3d-score { background: linear-gradient(90deg, rgba(4,12,8,.86), rgba(4,12,8,.5)); border-left: 3px solid var(--gold); padding: 6px 12px; border-radius: 6px; font-size: 14px; max-width: 100%; }
+.st3d-score small { opacity: .7; } .st3d-score i { color: var(--gold); font-style: normal; }
+.st3d-score:empty { display: none; }
+.st3d-tag { background: var(--gold); color: #1b1300; font-weight: 800; letter-spacing: .08em; padding: 4px 12px; border-radius: 6px; opacity: 0; transform: translateY(-6px); transition: .25s; }
+.st3d-tag.show { opacity: 1; transform: none; }
+.st3d-bar { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.st3d-bar button { background: rgba(4,12,8,.72); color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+.st3d-bar button.on { background: var(--gold); color: #1b1300; border-color: var(--gold); }
+.st3d:fullscreen { max-height: none; aspect-ratio: auto; border-radius: 0; }
+@media (max-width: 700px) { .st3d { aspect-ratio: 4 / 3; max-height: 55vh; } .st3d-score { font-size: 12px; } .st3d-bar button { padding: 5px 8px; font-size: 12px; } }

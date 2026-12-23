@@ -45,3 +45,6 @@ Caveats: nationality and bowling style are hand-curated (`data/curated.json`); b
 
 ## Deploy (Render)
 `render.yaml` is included: build `npm install`, start `npm start`, health check `/healthz`. Redeploys clear in-memory rooms.
+
+## 3D stadium view
+The match theatre has a **🎮 3D** mode (Three.js, bundled in `public/vendor`, MIT licence). It replays every ball of the stored event log in a procedural stadium: run-up, delivery, shot, fielders, boundaries, stumps flying, umpire signals, crowd, day/night. Cameras: Auto (broadcast + ball follow), Batter, Top, Orbit (drag/scroll). The result of each ball always comes from the event log; the in-between motion (shot direction, which fielder collects) is cosmetic and deterministic per ball. Toggle it off for the 2D text view (the choice is remembered). Falls back to 2D when WebGL is unavailable.

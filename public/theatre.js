@@ -5,7 +5,8 @@ window.Theatre = (() => {
   const SC = window.Scorecard;
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const $ = (s, r = document) => r.querySelector(s);
-  const T = { el: null, m: null, i: -1, playing: false, speed: 1, timer: null, tab: 'live', cardInn: 0, sound: null, mine: null };
+  const T = { el: null, m: null, i: -1, playing: false, speed: 1, timer: null, tab: 'live', cardInn: 0, sound: null, mine: null, v3: null, revealT: null,
+    use3d: (() => { try { return localStorage.getItem('th3d') !== '0'; } catch (e) { return true; } })() };
 
   const DELAY = { dot: 850, one: 1050, two: 1200, three: 1300, four: 1900, six: 2300, wicket: 2600, extra: 1100, over: 2300, innings: 3800, timeout: 2600, info: 1800, result: 0 };
 
@@ -23,10 +24,18 @@ window.Theatre = (() => {
     } catch (e) { el.innerHTML = `<div class="th-load"><p>Could not load the match.</p><button class="btn ghost" data-th="close">Close</button></div>`; bind(); return; }
     T.i = -1; T.playing = true; T.speed = 1; T.tab = 'live'; T.cardInn = 0;
     if (opts.tab === 'card') { T.tab = 'card'; T.playing = false; T.i = T.m.events.length - 1; }
+    make3d();
     bind(); paint(); schedule(500);
   }
+  function make3d() {
+    if (T.v3) { T.v3.dispose(); T.v3 = null; }
+    if (!T.use3d || !window.Stadium3D || !window.Stadium3D.supported()) return;
+    try { T.v3 = window.Stadium3D.create({ meta: T.m.meta, conditions: T.m.events[0].conditions, homeId: T.m.homeId }); }
+    catch (e) { console.warn('3D view unavailable', e); T.v3 = null; }
+  }
   function close() {
-    clearTimeout(T.timer); T.playing = false;
+    clearTimeout(T.timer); clearTimeout(T.revealT); T.playing = false;
+    if (T.v3) { T.v3.dispose(); T.v3 = null; }
     if (T.el) T.el.remove();
     T.el = null; T.m = null; document.body.style.overflow = '';
   }
@@ -52,13 +61,20 @@ window.Theatre = (() => {
   }
   function step() {
     if (!T.m) return;
-    if (T.i >= T.m.events.length - 1) { T.playing = false; paint(); return; }
-    T.i++;
-    const ev = T.m.events[T.i];
-    paint(true);
-    flash(ev);
-    if (T.i >= T.m.events.length - 1) { T.playing = false; paint(); return; }
-    schedule(DELAY[kindOf(ev)] || 1000);
+    const last = T.m.events.length - 1, idx = T.i + 1;
+    if (idx > last) { T.playing = false; paint(); return; }
+    const ev = T.m.events[idx];
+    const apply = () => {
+      T.revealT = null;
+      if (!T.m || T.i >= idx) return;
+      T.i = idx; paint(true); flash(ev);
+      if (T.i >= last) { T.playing = false; paint(); }
+    };
+    // 3D view: the ball is played out first; scoreboard, commentary and the SIX!/WICKET! flash appear at the moment of the result
+    const animated = T.v3 && T.tab === 'live' && T.v3.play(ev, T.speed);
+    if (animated) { clearTimeout(T.revealT); T.revealT = setTimeout(apply, T.v3.revealMs(ev) / T.speed); } else apply();
+    if (idx >= last) return;
+    schedule(animated ? T.v3.durationMs(ev) : (DELAY[kindOf(ev)] || 1000));
   }
   function flash(ev) {
     const k = kindOf(ev), c = T.m.commentary[T.i];
@@ -79,10 +95,11 @@ window.Theatre = (() => {
     if (!T.m) return;
     let j = T.i + 1;
     while (j < T.m.events.length - 1 && !['over_end', 'innings_end', 'match_end'].includes(T.m.events[j].type)) j++;
+    clearTimeout(T.revealT); if (T.v3) T.v3.settle();
     T.i = Math.min(j, T.m.events.length - 1);
     paint(); if (T.playing) schedule(600);
   }
-  function skipEnd() { T.i = T.m.events.length - 1; T.playing = false; paint(); }
+  function skipEnd() { clearTimeout(T.revealT); clearTimeout(T.timer); if (T.v3) T.v3.settle(); T.i = T.m.events.length - 1; T.playing = false; paint(); }
 
   /* ------------------------------ rendering ------------------------------ */
   const nameT = id => (T.m.meta.teams[id] || {}).name || '?';
@@ -109,17 +126,20 @@ window.Theatre = (() => {
       ${[1, 2, 4].map(s => `<button class="btn small ${T.speed === s ? 'gold' : 'ghost'}" data-th="speed" data-v="${s}">${s === 1 ? 'Normal' : s + 'x'}</button>`).join('')}
       <button class="btn small ghost" data-th="over" ${finished ? 'disabled' : ''}>⏭ Next over</button>
       <button class="btn small ghost" data-th="end" ${finished ? 'disabled' : ''}>⏩ Skip to end</button>
+      ${window.Stadium3D && window.Stadium3D.supported() ? `<button class="btn small ${T.use3d ? 'gold' : 'ghost'}" data-th="3d">🎮 3D ${T.use3d ? 'on' : 'off'}</button>` : ''}
       <button class="btn small ${T.tab === 'card' ? 'gold' : 'ghost'}" data-th="tab" data-v="${T.tab === 'card' ? 'live' : 'card'}">${T.tab === 'card' ? '📺 Live view' : '📋 Full scorecard'}</button></div>`;
     const keepScroll = $('.th-body', T.el) ? $('.th-body', T.el).scrollTop : 0;
     T.el.innerHTML = `<div class="th-wrap">${head}${ctr}<div class="th-body">${body}</div><div id="thFlash" class="th-flash"></div></div>`;
+    const slot = $('#th3dSlot', T.el); if (slot && T.v3) slot.appendChild(T.v3.el);
     if (T.tab === 'card') $('.th-body', T.el).scrollTop = keepScroll;
     void animate;
   }
 
   function liveView(evs, innings, lastBall, finished) {
+    const slot3d = '<div id="th3dSlot"></div>';
     if (!lastBall) {
       const ev0 = T.m.events[0]; const tw = nameT(ev0.toss.winner);
-      return `<div class="th-card center"><div style="font-size:54px">🏏</div><h2>${esc(nameT(T.m.homeId))} vs ${esc(nameT(T.m.awayId))}</h2>
+      return `${slot3d}<div class="th-card center"><div style="font-size:54px">🏏</div><h2>${esc(nameT(T.m.homeId))} vs ${esc(nameT(T.m.awayId))}</h2>
         <p class="muted">${esc(tw)} won the toss and chose to ${ev0.toss.decision === 'bat' ? 'bat' : 'bowl'}.</p><p>Press <b>Play</b> to start the match.</p></div>${commentaryList()}`;
     }
     const inn = innings.find(i => i.no === lastBall.inn) || innings[innings.length - 1];
@@ -147,7 +167,8 @@ window.Theatre = (() => {
     const phaseLbl = lastBall.phase === 'pp' ? 'Powerplay' : lastBall.phase === 'death' ? 'Death overs' : 'Middle overs';
     const resultBox = finished
       ? `<div class="th-result"><div class="bid-label">Result</div><h2>${esc(lastResult())}</h2>${T.m.potm ? `<p>🏅 Player of the Match: <b>${esc(T.m.potm.name)}</b></p>` : ''}</div>` : '';
-    return `<div class="th-score">
+    if (T.v3) T.v3.setHud(`<b>${esc(batName)}</b> ${inn.runs}/${inn.wkts} <small>(${inn.overs})</small>${b1 ? ` · ${esc(b1.name)} ${b1.runs}*` : ''}${b2 ? ` · ${esc(b2.name)} ${b2.runs}` : ''}${bw ? ` · <i>${esc(bw.name)} ${bw.wkts}-${bw.runs}</i>` : ''}${target ? ` · need ${Math.max(0, need)} off ${ballsLeft}` : ''}`);
+    return `${slot3d}<div class="th-score">
         <div><div class="th-team" style="border-color:${col(inn.battingTeam)}">${esc(batName)}</div>
           <div class="th-big">${inn.runs}<span>/${inn.wkts}</span></div>
           <div class="muted">${inn.overs} ov ${regular ? '/ 20' : '(Super Over)'} · ${esc(phaseLbl)}${lastBall.freeHit ? ' · <b class="gold">FREE HIT</b>' : ''}</div></div>
@@ -223,6 +244,7 @@ window.Theatre = (() => {
       else if (a === 'speed') { T.speed = +v; paint(); if (T.playing) schedule(300); }
       else if (a === 'over') skipOver();
       else if (a === 'end') skipEnd();
+      else if (a === '3d') { T.use3d = !T.use3d; try { localStorage.setItem('th3d', T.use3d ? '1' : '0'); } catch (e) { /* ignore */ } clearTimeout(T.revealT); if (T.use3d) make3d(); else if (T.v3) { T.v3.dispose(); T.v3 = null; } paint(); }
       else if (a === 'tab') { T.tab = v; paint(); }
       else if (a === 'inn') { T.cardInn = +v; paint(); }
     });

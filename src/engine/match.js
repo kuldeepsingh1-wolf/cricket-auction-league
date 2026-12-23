@@ -280,7 +280,7 @@ function simulateMatch(cfg) {
                 fielder = r2 < 0.04 ? bowler.id : r2 < 0.2 ? keeper.id : pick(rng, field.filter(p => p.id !== bowler.id && p.id !== keeper.id)).id;
               } else if (kind === 'stumped') fielder = keeper.id;
               else if (kind === 'run out') { fielder = pick(rng, field).id; if (rng() < 0.4) outId = non.id; }
-              wicket = { kind, out: outId, fielder, bowlerCredit: kind !== 'run out' };
+              wicket = { kind, out: outId, fielder, bowlerCredit: kind !== 'run out', keeper: kind === 'stumped' || (kind === 'caught' && fielder === keeper.id) };
             }
           } else {
             runsBat = [0, 1, 2, 3, 4, 6][oi];
