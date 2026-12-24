@@ -270,7 +270,7 @@ class Room {
     // category is represented and the elite players are never dropped. POOL_SIZE (tests) overrides it.
     const cats = lots.categorize(this.pool);
     const size = this.config.POOL_SIZE > 0 ? this.config.POOL_SIZE
-      : lots.lotSizeFor(this.players.length, { minSquad: this.config.MIN_SQUAD, poolSize: this.pool.length });
+      : lots.lotSizeFor(this.players.length, { minSquad: this.config.MIN_SQUAD, poolSize: this.pool.length, stars: this.pool.filter(p => p.star).length });
     const full = this.pool.length;
     this.pool = this.config.POOL_SIZE > 0 ? shuffle(this.pool).slice(0, size) : lots.selectLot(this.pool, size, undefined, cats);
     this.lotCategory = Object.fromEntries(this.pool.map(p => [p.id, cats[p.id]]));
@@ -842,7 +842,7 @@ class Room {
   /** Heavy per-player data (stats, categories) is served once over HTTP, not on every state push. */
   staticPlayer(p) {
     return {
-      id: p.id, name: p.name, country: p.country, countryCode: p.countryCode, role: p.role, categories: p.categories || [p.role],
+      id: p.id, name: p.name, fullName: p.fullName || null, squadOnly: !!p.squadOnly, country: p.country, countryCode: p.countryCode, role: p.role, categories: p.categories || [p.role],
       basePrice: p.basePrice, priceSource: p.priceSource || null, bowlingStyle: p.bowlingStyle || null, stats: p.stats || null,
       firstSeason: p.firstSeason || null, statSeason: p.statSeason || null, teams: p.teams || null,
       photo: photoFor(p.name),

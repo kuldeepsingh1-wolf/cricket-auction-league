@@ -11,6 +11,9 @@ const path = require('path');
 
 const RAW = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'ipl-players.json'), 'utf8'));
 const CUR = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'curated.json'), 'utf8'));
+const FULL = (() => { try { const j = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'full-names.json'), 'utf8')); delete j._note; return j; } catch (e) { return {}; } })();
+const EXTRAS = (() => { try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'squad-extras.json'), 'utf8')).players || []; } catch (e) { return []; } })();
+const STAR_FULL = (() => { try { return new Set(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'star-players.json'), 'utf8')).players || []); } catch (e) { return new Set(); } })();
 const COUNTRY_NAMES = {
   IND: 'India', AUS: 'Australia', ENG: 'England', RSA: 'South Africa', NZL: 'New Zealand',
   WIN: 'West Indies', AFG: 'Afghanistan', PAK: 'Pakistan', SRI: 'Sri Lanka', BAN: 'Bangladesh'
@@ -116,14 +119,23 @@ function buildCombined() {
   }
   let all = [];
   for (const [s, ps] of groups) all = all.concat(buildSeason(s, ps, 1));
+  // squad players with no 2024-26 match: use their last real season (stats are real, never invented)
+  const extraIds = new Set();
+  for (const nm of EXTRAS) {
+    const raw = [...byId.values()].find(q => q.name === nm);
+    if (!raw || all.some(p => p.cricsheetId === raw.id)) continue;
+    const last = Object.keys(raw.seasons).sort().pop();
+    buildSeason(last, [raw], 1).forEach(pl => { pl.squadOnly = true; extraIds.add(pl.cricsheetId); all.push(pl); });
+  }
   all.forEach(pl => {
     const raw = byId.get(pl.cricsheetId);
     const played = COMBINED_SEASONS.filter(s => raw.seasons[s]);
+    const shown = pl.squadOnly ? Object.keys(raw.seasons).sort() : played;
     pl.seasonsPlayed = played;
-    pl.teamHistory = Object.fromEntries(played.map(s => [s, Object.keys(raw.seasons[s].teams || {})]));
-    pl.statsBySeason = Object.fromEntries(played.map(s => [s, summarize(raw, s).season]));
+    pl.teamHistory = Object.fromEntries(shown.map(s => [s, Object.keys(raw.seasons[s].teams || {})]));
+    pl.statsBySeason = Object.fromEntries(shown.map(s => [s, summarize(raw, s).season]));
     pl.battingStyle = null;                       // not in the dataset - never guessed
-    pl.status = played.includes(COMBINED_SEASONS[COMBINED_SEASONS.length - 1]) ? 'Active (in IPL ' + COMBINED_SEASONS[COMBINED_SEASONS.length - 1] + ' data)' : 'Not in IPL ' + COMBINED_SEASONS[COMBINED_SEASONS.length - 1] + ' data';
+    pl.status = pl.squadOnly ? 'Squad player (no IPL 2024-26 match in data)' : played.includes(COMBINED_SEASONS[COMBINED_SEASONS.length - 1]) ? 'Active (in IPL ' + COMBINED_SEASONS[COMBINED_SEASONS.length - 1] + ' data)' : 'Not in IPL ' + COMBINED_SEASONS[COMBINED_SEASONS.length - 1] + ' data';
   });
   const have = new Set(all.map(p => p.name));
   readCustom().forEach(c => {
@@ -138,6 +150,12 @@ function buildCombined() {
   });
   all.sort((a, b) => b.impact - a.impact);
   all.forEach((p, i) => { const r = i / all.length; p.basePrice = p.custom ? 50 : r < 0.08 ? 200 : r < 0.2 ? 150 : r < 0.4 ? 100 : r < 0.7 ? 75 : 50; p.priceSource = 'simulation-tier'; });
+  return finish(all);
+}
+
+/** attach searchable full names, sort by name, number the players */
+function finish(all) {
+  all.forEach(p => { if (FULL[p.name]) p.fullName = FULL[p.name]; p.star = STAR_FULL.has(p.fullName || p.name) || ICONS.has(p.name); });
   all.sort((a, b) => a.name.localeCompare(b.name));
   all.forEach((p, i) => { p.id = i + 1; });
   return all;
@@ -210,9 +228,7 @@ function buildSeason(season, only, minMatches = 3) {
     p.basePrice = r < 0.08 ? 200 : r < 0.2 ? 150 : r < 0.4 ? 100 : r < 0.7 ? 75 : 50;
     p.priceSource = 'simulation-tier';
   });
-  list.sort((a, b) => a.name.localeCompare(b.name));
-  list.forEach((p, i) => { p.id = i + 1; });
-  return list;
+  return finish(list);
 }
 
 // "Legends": every player is shown at his peak IPL season (2019+), so retired/famous names
@@ -258,6 +274,6 @@ const leagueVenue = (() => {
 
 module.exports = {
   ICONS,
-  buildPool, LEGENDS, COMBINED, COMBINED_SEASONS, readCustom, writeCustom, cleanCustom, seasons, LATEST, venues, leagueVenue, league: RAW.league, source: RAW.source, matchesUsed: RAW.matchesUsed,
+  buildPool, LEGENDS, COMBINED, COMBINED_SEASONS, FULL, EXTRAS, STAR_FULL, readCustom, writeCustom, cleanCustom, seasons, LATEST, venues, leagueVenue, league: RAW.league, source: RAW.source, matchesUsed: RAW.matchesUsed,
   attribution: 'Ball-by-ball data: Cricsheet.org, ODC-By 1.0 licence.', COUNTRY_NAMES
 };

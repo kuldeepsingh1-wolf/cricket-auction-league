@@ -32,8 +32,9 @@ const score = p => (p.impact != null ? p.impact : (p.basePrice || 0));
 const isIndian = p => p.countryCode === 'IND' || p.country === 'India';
 
 /** Auction size for the number of participating teams: 4 -> 70, 5 -> 78, 8 -> 100, 10 -> 115. */
-function lotSizeFor(teams, { minSquad = 11, poolSize = Infinity } = {}) {
-  const wanted = Math.max(Math.round(40 + 7.5 * teams), teams * minSquad + 10);
+function lotSizeFor(teams, { minSquad = 11, poolSize = Infinity, stars = 0 } = {}) {
+  // every mandatory star must fit in the lot (plus room for others), so the lot grows when there are more stars than slots
+  const wanted = Math.max(Math.round(40 + 7.5 * teams), teams * minSquad + 10, stars ? stars + 12 : 0);
   return Math.max(1, Math.min(wanted, poolSize));
 }
 
@@ -59,6 +60,12 @@ function categorize(pool) {
  */
 function selectLot(pool, size, rand = defaultRand, cat = categorize(pool)) {
   if (size >= pool.length) return [...pool];
+  // mandatory stars (p.star) always make the lot; the rest of the lot is drawn from everyone else
+  const must = pool.filter(p => p.star);
+  if (must.length) {
+    const rest = pool.filter(p => !p.star);
+    return [...must, ...selectLot(rest, Math.max(0, size - must.length), rand, cat)];
+  }
   const groups = Object.fromEntries(CATEGORIES.map(c => [c, []]));
   pool.forEach(p => groups[cat[p.id]].push(p));
   groups.top.sort((a, b) => (ICONS.has(b.name) - ICONS.has(a.name)) || score(b) - score(a));   // icons are never cut

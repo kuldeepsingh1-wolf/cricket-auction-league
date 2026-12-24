@@ -6,6 +6,7 @@
   /* ------------------------------ utilities ------------------------------ */
   const $ = (s, r = document) => r.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const dn = p => (p && (p.fullName || p.name)) || '';
   const safeLS = {
     get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } },
@@ -538,7 +539,7 @@
     const r = S.room;
     if (r.phase !== 'auction' || !r.starsLeft) return '';
     return `<div class="card starq"><h3>⭐ Star round <span class="muted" style="font-weight:400">${r.starsLeft} left</span></h3>
-      <div class="chips">${r.starQueue.map(id => poolById(id)).filter(Boolean).map(p => `<span class="chip starchip">★ ${esc(p.name)}</span>`).join('')}</div>
+      <div class="chips">${r.starQueue.map(id => poolById(id)).filter(Boolean).map(p => `<span class="chip starchip">★ ${esc(dn(p))}</span>`).join('')}</div>
       <div class="muted" style="font-size:12px;margin-top:6px">Players any team starred come up first and can't be skipped by vote.</div></div>`;
   }
   function skippedCard() {
@@ -547,8 +548,8 @@
     const pending = r.pool.filter(p => p.status === 'available' && p.skipVotes > 0 && !(r.lot && r.lot.playerId === p.id));
     if (!list.length && !pending.length) return '';
     return `<div class="card skipc"><h3>⏭ Skipped players <span class="muted" style="font-weight:400">${list.length}</span></h3>
-      ${list.map(p => `<div class="wl-row"><span>${esc(p.name)} <span class="muted">${esc(p.role)}</span></span>${r.phase === 'auction' && isHost() ? `<button class="btn ghost small" data-act="restore" data-id="${p.id}">↩ Bring back</button>` : ''}</div>`).join('') || '<div class="muted" style="font-size:13px">None yet.</div>'}
-      ${pending.length ? `<div class="bid-label" style="margin-top:10px">Skip votes in progress</div>${pending.slice(0, 6).map(p => `<div class="wl-row"><span>${esc(p.name)}</span><b>${p.skipVotes}/${r.skip.need}</b></div>`).join('')}` : ''}
+      ${list.map(p => `<div class="wl-row"><span>${esc(dn(p))} <span class="muted">${esc(p.role)}</span></span>${r.phase === 'auction' && isHost() ? `<button class="btn ghost small" data-act="restore" data-id="${p.id}">↩ Bring back</button>` : ''}</div>`).join('') || '<div class="muted" style="font-size:13px">None yet.</div>'}
+      ${pending.length ? `<div class="bid-label" style="margin-top:10px">Skip votes in progress</div>${pending.slice(0, 6).map(p => `<div class="wl-row"><span>${esc(dn(p))}</span><b>${p.skipVotes}/${r.skip.need}</b></div>`).join('')}` : ''}
       ${!isHost() && list.length ? '<div class="muted" style="font-size:12px">The host can bring a skipped player back.</div>' : ''}</div>`;
   }
 
@@ -579,7 +580,7 @@
         <div class="card player-card ${enter ? 'enter' : ''}" style="--glow:${c1}66">
           <div class="bid-label">Lot #${lot.n} of ${r.pool.length} · ${esc(({ top: 'Top Players', emerging: 'Emerging Players', uncapped: 'Uncapped Players', indian: 'Indian Players', regular: 'Regular Players' })[p.lotCategory] || 'on the block')}</div>
           <div class="pc-head"><div class="avatar-wrap"><div class="ring"></div>${avatar(p)}</div>
-          <div class="pc-info"><div class="pname">${r.watch && r.watch[p.id] !== undefined ? '<span class="gold">★</span> ' : ''}${esc(p.name)}</div>
+          <div class="pc-info"><div class="pname">${r.watch && r.watch[p.id] !== undefined ? '<span class="gold">★</span> ' : ''}${esc(dn(p))}</div>
           <div class="chips"><span class="chip">${esc(p.country)}</span><span class="chip role-${esc(p.role)}">${esc(p.role)}</span>${r.watch && r.watch[p.id] !== undefined ? '<span class="chip wlchip">★ Wishlist</span>' : ''}${(p.categories || []).filter(c => c !== p.role).map(c => `<span class="chip hide-xs">${esc(c)}</span>`).join('')}</div>
           <div class="pc-base">Base price <b>${fmt(p.basePrice)}</b></div></div></div>
           ${statLine(p)}<button class="btn ghost small pc-full" data-act="pinfo" data-id="${p.id}" style="margin-top:8px">Full stats</button>
@@ -608,11 +609,11 @@
         banner = lr.result === 'sold'
           ? `<div class="result-banner sold"><div class="bid-label">Hammer down</div><h2 class="green">SOLD!</h2>
               <div class="avatar-wrap" style="width:130px;margin:10px auto">${avatar(p)}</div>
-              <div class="pname">${esc(p.name)}</div>
+              <div class="pname">${esc(dn(p))}</div>
               <p style="font-size:18px;margin:6px 0 0">to <b>${esc(teamName(lr.teamId))}</b> for <b class="gold">${fmt(lr.price)}</b></p></div>`
           : `<div class="result-banner unsold"><div class="bid-label">No takers</div><h2 class="red">UNSOLD</h2>
               <div class="avatar-wrap" style="width:130px;margin:10px auto;filter:grayscale(.8)">${avatar(p)}</div>
-              <div class="pname">${esc(p.name)}</div></div>`;
+              <div class="pname">${esc(dn(p))}</div></div>`;
       }
       const controls = host
         ? `<div class="host-controls">
@@ -649,7 +650,7 @@
         <div class="stats"><div><b class="gold">${fmt(t.purse)}</b><span>Remaining</span></div><div><b>${fmt(t.spent)}</b><span>Spent</span></div><div><b>${t.squad.length}/${r.rules.maxSquad}</b><span>Squad</span></div></div>
         <div class="bar" style="margin-bottom:12px"><i style="width:${t.purse / r.rules.budget * 100}%"></i></div>
         <div class="role-row">${['Batsman', 'Bowler', 'All-rounder', 'Wicketkeeper'].map(role => `<span class="chip role-${role}">${role === 'Wicketkeeper' ? 'WK' : role === 'All-rounder' ? 'AR' : role === 'Batsman' ? 'BAT' : 'BOWL'} ${t.roles[role] || 0}</span>`).join('')}</div>
-        <div class="squad-list">${squad.map(p => `<div class="squad-item"><div class="av">${avatar(p)}</div><div><div class="nm">${esc(p.name)}</div><small>${esc(p.role)} · ${esc(p.countryCode)}</small></div><div class="pr">${fmt(p.price)}</div></div>`).join('') || '<div class="muted">No players yet.</div>'}</div>
+        <div class="squad-list">${squad.map(p => `<div class="squad-item"><div class="av">${avatar(p)}</div><div><div class="nm">${esc(dn(p))}</div><small>${esc(p.role)} · ${esc(p.countryCode)}</small></div><div class="pr">${fmt(p.price)}</div></div>`).join('') || '<div class="muted">No players yet.</div>'}</div>
       </div>`;
     }).join('')}</div>${leader ? '' : ''}`;
   }
@@ -695,7 +696,7 @@
       const st = live ? '<span class="gold">ON THE BLOCK NOW</span>' : p.status === 'sold' ? `<span class="green">SOLD ${fmt(p.price)}</span> <span class="muted">to ${esc(teamName(p.teamId))}</span>` : p.status === 'unsold' ? '<span class="red">UNSOLD</span>' : p.status === 'skipped' ? '<span class="muted">SKIPPED</span>' : '<span class="muted">AVAILABLE</span>';
       const mineBuy = p.teamId === r.you && p.status === 'sold' ? ' <span class="tag ready">Yours</span>' : '';
       return `<div class="wcard ${live ? 'live' : ''} ${p.status}"><div class="av" data-act="pinfo" data-id="${p.id}">${avatar(p)}</div>
-        <div class="wbody"><div class="nm" data-act="pinfo" data-id="${p.id}">★ ${esc(p.name)}${mineBuy}</div>
+        <div class="wbody"><div class="nm" data-act="pinfo" data-id="${p.id}">★ ${esc(dn(p))}${mineBuy}</div>
           <div class="chips" style="justify-content:flex-start;margin:4px 0"><span class="chip role-${esc(p.role)}">${esc(p.role)}</span><span class="chip">${esc(p.country)}</span></div>
           <div class="muted" style="font-size:12.5px">Base <b class="gold">${fmt(p.basePrice)}</b>${w[p.id] > 0 ? ` · auto-bid to <b>${fmt(w[p.id])}</b>` : ''}</div>
           ${statLine(p)}
@@ -718,7 +719,7 @@
       (S.pf.season === 'All' || (p.seasonsPlayed || []).includes(S.pf.season) || (!p.seasonsPlayed && p.statSeason === S.pf.season)) &&
       (S.pf.team === 'All' || playerTeams(p, S.pf.season).includes(S.pf.team)) &&
       (S.pf.country === 'All' || p.country === S.pf.country) &&
-      (!q || p.name.toLowerCase().includes(q) || p.country.toLowerCase().includes(q)));
+      (!q || p.name.toLowerCase().includes(q) || (p.fullName || '').toLowerCase().includes(q) || p.country.toLowerCase().includes(q)));
     g.innerHTML = list.map(p => {
       const live = r.lot && r.lot.playerId === p.id;
       const st = live ? '<span class="gold">ON THE BLOCK</span>'
@@ -733,7 +734,7 @@
           ? `<button class="skipbtn ${voted ? 'on' : ''}" data-act="skip" data-id="${p.id}" title="${voted ? 'Withdraw your skip vote' : 'Vote to skip - every team must agree'}">${voted ? '✓ ' : '⏭ '}Skip <b>${p.skipVotes}/${r.skip.need}</b></button>`
           : '';
       const starBtn = canAct && p.status !== 'sold' ? `<button class="starbtn ${starred ? 'on' : ''}" data-act="starToggle" data-id="${p.id}" aria-label="${starred ? 'Remove star' : 'Star player'}">${starred ? '★' : '☆'}</button>` : '';
-      return `<div class="pcard ${live ? 'live' : p.status} ${starred ? 'starred' : ''}" data-act="pinfo" data-id="${p.id}" style="cursor:pointer">${starBtn}${p.stars ? `<span class="starn" title="${p.stars} team(s) starred this player">★${p.stars}</span>` : ''}<div class="av">${avatar(p)}</div><div class="nm">${esc(p.name)}</div>
+      return `<div class="pcard ${live ? 'live' : p.status} ${starred ? 'starred' : ''}" data-act="pinfo" data-id="${p.id}" style="cursor:pointer">${starBtn}${p.stars ? `<span class="starn" title="${p.stars} team(s) starred this player">★${p.stars}</span>` : ''}<div class="av">${avatar(p)}</div><div class="nm">${esc(dn(p))}</div>
         <div class="meta">${esc((p.categories && p.categories.length ? p.categories.slice(0, 2).join(' · ') : p.role))}</div><div class="meta">${esc(p.country)}${lastTeam(p) ? ' · ' + esc(lastTeam(p).replace(/^(Royal Challengers|Chennai Super|Mumbai|Kolkata Knight|Delhi|Punjab|Rajasthan|Sunrisers|Gujarat|Lucknow Super)\s*/, '').slice(0, 14)) : ''}</div><div class="meta">Base ${fmt(p.basePrice)}</div><div class="st">${st}</div>${act ? `<div class="pact">${act}</div>` : ''}</div>`;
     }).join('') || '<div class="muted">No players match.</div>';
   }
@@ -831,7 +832,7 @@
     const r = S.room;
     const rows = [...r.history].reverse().map(h => {
       const p = poolById(h.playerId);
-      return `<div class="feed-item ${h.result}"><time>#${h.n}</time><b>${esc(p.name)}</b> - ${h.result === 'sold' ? `<span class="green">sold to ${esc(teamName(h.teamId))}</span> for <b class="gold">${fmt(h.price)}</b>` : '<span class="red">unsold</span>'}</div>`;
+      return `<div class="feed-item ${h.result}"><time>#${h.n}</time><b>${esc(dn(p))}</b> - ${h.result === 'sold' ? `<span class="green">sold to ${esc(teamName(h.teamId))}</span> for <b class="gold">${fmt(h.price)}</b>` : '<span class="red">unsold</span>'}</div>`;
     }).join('') || '<div class="muted">No players have been auctioned yet.</div>';
     return `<div class="grid two"><div class="card"><h3>Auction history</h3><div class="feed tall">${rows}</div></div>
       <div class="card"><h3>Live activity feed</h3>${feedList(80, true)}</div></div>`;
@@ -938,7 +939,7 @@
     const row = (label, b) => !b ? '' : `<tr><td>${label}</td><td>${b.matches}</td><td>${b.bat.runs}</td><td>${b.bat.avg == null ? '-' : b.bat.avg}</td><td>${b.bat.sr == null ? '-' : b.bat.sr}</td><td>${b.bat.hs}</td><td>${b.bat.fours}/${b.bat.sixes}</td><td>${b.bowl.wkts}</td><td>${b.bowl.econ == null ? '-' : b.bowl.econ}</td><td>${b.bowl.best}</td></tr>`;
     const back = document.createElement('div');
     back.className = 'modal-back';
-    back.innerHTML = `<div class="modal" style="width:min(640px,100%)"><div class="row" style="gap:14px"><div style="width:84px;flex:none">${avatar(p)}${CALPhoto.credit(p.photo || CALPhoto.get(p.name))}</div><div><h3 style="margin:0">${esc(p.name)}</h3>
+    back.innerHTML = `<div class="modal" style="width:min(640px,100%)"><div class="row" style="gap:14px"><div style="width:84px;flex:none">${avatar(p)}${CALPhoto.credit(p.photo || CALPhoto.get(p.name))}</div><div><h3 style="margin:0">${esc(dn(p))}</h3>
       <div class="chips" style="justify-content:flex-start">${(p.categories || []).map(c => `<span class="chip">${esc(c)}</span>`).join('')}</div>
       <div class="muted" style="font-size:13px;margin-top:6px">${esc(p.country)} · base ${fmt(p.basePrice)} <span title="Simulation tier derived from recent performance - not a real auction price">(sim tier)</span></div></div></div>
       ${st ? `<div style="overflow-x:auto;margin-top:12px"><table class="table sc"><thead><tr><th></th><th>M</th><th>Runs</th><th>Avg</th><th>SR</th><th>HS</th><th>4s/6s</th><th>Wkts</th><th>Econ</th><th>Best</th></tr></thead><tbody>${row('IPL ' + esc(S2), st.season)}${row('Career', st.career)}</tbody></table></div>` : ''}
