@@ -165,7 +165,9 @@ function register(io, store, roomConfig = {}, persist = null) {
     on('auction:bid', ({ amount }) => act((room, p) => room.placeBid(p.id, amount))());
     on('auction:auto', ({ max }) => act((room, p) => room.setAuto(p.id, max))());
     on('auction:watch', ({ playerId, max }) => act((room, p) => room.setWatch(p.id, playerId, max))());
-    on('auction:fast', act((room, p) => room.startFast(p.id)));
+    on('auction:skip', ({ playerId, on }) => act((room, p) => room.voteSkip(p.id, +playerId, on !== false))());
+    on('auction:restore', ({ playerId }) => act((room, p) => room.restoreSkipped(p.id, +playerId))());
+    on('auction:fast',act((room, p) => room.startFast(p.id)));
     on('auction:fastStop', act((room, p) => room.stopFast(p.id)));
     on('auction:reauction', act((room, p) => room.reauction(p.id)));
     on('auction:finish', act((room, p) => room.finishAuction(p.id)));

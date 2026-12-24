@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Player Image Research - Admin</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { padding: 18px; max-width: 1200px; margin: 0 auto; overflow: auto; }
+    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0; }
+    .tile { padding: 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); text-align: center; }
+    .tile b { display: block; font-size: 26px; } .tile span { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+    .abar { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; align-items: center; }
+    table.adm { width: 100%; border-collapse: collapse; font-size: 13px; }
+    table.adm th, table.adm td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+    .astat { padding: 2px 8px; border-radius: 99px; font-size: 11px; background: #234; }
+    .astat.approved { background: #0e8f4b; } .astat.review { background: #c99a16; color: #000; } .astat.failed, .astat.not_found, .astat.rejected { background: #a33; } .astat.pending { background: #345; }
+    #log div { font-size: 12px; padding: 2px 0; color: var(--muted); } #log .error { color: #ff8a8a; } #log .warn { color: #f6c744; }
+    .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+    #msg { min-height: 20px; color: var(--gold); }
+    .lic { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <h1>Player Image Research</h1>
+  <p class="muted">Identity is proven through Cricsheet id &rarr; Cricinfo id &rarr; Wikidata. Only freely licensed, verified images go live; everything else keeps the placeholder.</p>
+  <div class="abar"><input id="tok" class="input" type="password" placeholder="Admin token (leave empty on localhost)" style="max-width:280px"><button class="btn ghost small" id="save">Use token</button><span id="msg"></span></div>
+  <div class="tiles" id="tiles"></div>
+  <div class="abar" id="job"></div>
+  <div class="abar">
+    <button class="btn primary" data-do="search-missing">Search Missing Images</button>
+    <button class="btn ghost" data-do="retry-failed">Retry Failed Searches</button>
+    <button class="btn ghost" data-do="verify">Verify Images</button>
+    <button class="btn gold" data-do="approve-high">Approve All High-Confidence Matches</button>
+  </div>
+  <div class="two">
+    <div class="card"><h3>Image source</h3><div id="sources" class="muted"></div></div>
+    <div class="card"><h3>Licence information</h3><div id="licenses" class="muted"></div></div>
+  </div>
+  <div class="card">
+    <div class="abar">
+      <select id="flt" class="input" style="max-width:200px"><option value="review">Pending verification</option><option value="approved">Approved</option><option value="failed">Failed / not found</option><option value="missing">All missing</option><option value="rejected">Rejected</option><option value="pending">Not yet searched</option><option value="all">All players</option></select>
+      <input id="q" class="input" placeholder="Search player" style="max-width:220px"><span class="muted" id="count"></span>
+    </div>
+    <div style="overflow-x:auto"><table class="adm"><thead><tr><th></th><th>Player</th><th>Status</th><th>Conf.</th><th>Source</th><th>Licence</th><th>Verified</th><th>Note</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+  </div>
+  <div class="card"><h3>Activity &amp; errors</h3><div id="log"></div></div>
+  <script src="admin.js"></script>
+</body>
+</html>

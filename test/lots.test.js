@@ -161,6 +161,6 @@ for (const n of [4, 5, 8, 10]) {
   assert.strictEqual(r.lot, null, 'lot cleared; waits for the next action');
   ok('timer: 10 s first window, bid resets to 10 s, single resolution at zero');
   r.destroy();
-    { const P = require('../src/photos'); assert.strictEqual(P.slug('MS Dhoni'), 'ms-dhoni'); assert.strictEqual(P.slug("Kagiso Rabada"), 'kagiso-rabada'); assert.strictEqual(P.photoFor('Nobody Here', {}), null); assert.strictEqual(P.photoFor('X Y', { 'X Y': { thumb: 'u', author: 'a', license: 'l', file: 'f' } }).u, 'u'); ok('photo resolution: slug names, wikimedia fallback, none'); }
+    { const P = require('../src/photos'); assert.strictEqual(P.slug('MS Dhoni'), 'ms-dhoni'); assert.strictEqual(P.slug('Kagiso Rabada'), 'kagiso-rabada'); assert.strictEqual(P.photoFor('Nobody Here'), null); P.setIndex({ 'X Y': { u: '/player-images/x.jpg', a: 'a', l: 'l', f: 'f' } }); assert.strictEqual(P.photoFor('X Y').u, '/player-images/x.jpg'); P.setIndex({}); assert.strictEqual(P.photoFor('X Y'), null); ok('photo resolution: slug names, verified index only, none'); }
   console.log('lots tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

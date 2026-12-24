@@ -1,8 +1,10 @@
 'use strict';
 /**
- * Player photo resolution. Order: your own file in public/players/<slug>.(jpg|jpeg|png|webp)  ->  free Wikimedia photo
- * (data/photos.json)  ->  none (the client shows the generated avatar).
- * Only add photos you have the rights to use. Optional credits: public/players/credits.json  { "<slug>": "Photographer / licence" }.
+ * Player photo resolution. Order:
+ *   1. your own file in public/players/<slug>.(jpg|jpeg|png|webp)   (host supplied, always wins)
+ *   2. a VERIFIED image from the image research system (player_images, status 'approved', stored on our side)
+ *   3. none -> the client shows the generated avatar / placeholder
+ * Unverified or uncertain images are never returned. Optional credits for local files: public/players/credits.json
  */
 const fs = require('fs');
 const path = require('path');
@@ -16,11 +18,17 @@ function scan() {
   return { files, credits };
 }
 let cache = scan();
+let verified = {};        // player name -> { u, a, l, f }   set by the image research system
 
-function photoFor(name, wiki = {}) {
+function photoFor(name) {
   const s = slug(name), f = cache.files[s];
   if (f) return { u: '/players/' + encodeURIComponent(f), a: cache.credits[s] || 'Provided by the game host', l: '', f: null, local: true };
-  const w = wiki[name];
-  return w ? { u: w.thumb, a: String(w.author).slice(0, 60), l: w.license, f: w.file } : null;
+  return verified[name] || null;
 }
-module.exports = { photoFor, slug, rescan: () => { cache = scan(); } };
+/** photos the client may show for these names (host-supplied local files win over verified ones) */
+function index(names) {
+  const out = {};
+  (names || Object.keys(verified)).forEach(n => { const p = photoFor(n); if (p) out[n] = p; });
+  return out;
+}
+module.exports = { photoFor, slug, index, setIndex: m => { verified = m || {}; }, rescan: () => { cache = scan(); } };

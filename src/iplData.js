@@ -76,9 +76,76 @@ function simProfile(p, season) {
 }
 
 const LEGENDS = 'legends';
+const COMBINED = 'combined';
+const COMBINED_SEASONS = ['2024', '2025', '2026'].filter(s => seasons.includes(s));
+const CUSTOM_FILE = path.join(__dirname, '..', 'data', 'custom-players.json');
+const slugOf = n => String(n).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+/** Players added or edited by an administrator (data/custom-players.json). No stats are ever invented for them. */
+function readCustom() {
+  try { const a = JSON.parse(fs.readFileSync(CUSTOM_FILE, 'utf8')); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+}
+function writeCustom(list) { fs.mkdirSync(path.dirname(CUSTOM_FILE), { recursive: true }); fs.writeFileSync(CUSTOM_FILE, JSON.stringify(list, null, 2)); }
+const ROLE_SET = ['Batsman', 'Bowler', 'All-rounder', 'Wicketkeeper'];
+function cleanCustom(x) {
+  const name = String(x.name || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (name.length < 2) throw new Error('Player name is required.');
+  const role = ROLE_SET.includes(x.role) ? x.role : null;
+  if (!role) throw new Error('Role must be one of: ' + ROLE_SET.join(', '));
+  const code = String(x.countryCode || 'IND').toUpperCase().slice(0, 3);
+  const teams = {};
+  if (x.teams && typeof x.teams === 'object') for (const [s, t] of Object.entries(x.teams)) if (/^20\d\d$/.test(s)) teams[s] = [].concat(t).map(v => String(v).slice(0, 40)).slice(0, 4);
+  const opt = v => (v == null || v === '' ? null : String(v).slice(0, 40));
+  return { name, role, countryCode: code, country: COUNTRY_NAMES[code] || String(x.country || code).slice(0, 30), bowlingStyle: opt(x.bowlingStyle), battingStyle: opt(x.battingStyle), teams, status: opt(x.status), notes: opt(x.notes) };
+}
+
+/**
+ * Combined pool: every player who appeared in IPL 2024, 2025 or 2026 (one entry per Cricsheet id, so nobody can be
+ * auctioned twice). Season-by-season team history and statistics stay separate; the simulation profile uses the
+ * player's latest of those seasons (plus earlier career). Fields the data does not hold (batting style) stay null.
+ */
+function buildCombined() {
+  const byId = new Map(Object.values(RAW.players).map(p => [p.id, p]));
+  const groups = new Map();
+  for (const p of byId.values()) {
+    const played = COMBINED_SEASONS.filter(s => p.seasons[s]);
+    if (!played.length) continue;
+    const latest = played[played.length - 1];
+    if (!groups.has(latest)) groups.set(latest, []);
+    groups.get(latest).push(p);
+  }
+  let all = [];
+  for (const [s, ps] of groups) all = all.concat(buildSeason(s, ps, 1));
+  all.forEach(pl => {
+    const raw = byId.get(pl.cricsheetId);
+    const played = COMBINED_SEASONS.filter(s => raw.seasons[s]);
+    pl.seasonsPlayed = played;
+    pl.teamHistory = Object.fromEntries(played.map(s => [s, Object.keys(raw.seasons[s].teams || {})]));
+    pl.statsBySeason = Object.fromEntries(played.map(s => [s, summarize(raw, s).season]));
+    pl.battingStyle = null;                       // not in the dataset - never guessed
+    pl.status = played.includes(COMBINED_SEASONS[COMBINED_SEASONS.length - 1]) ? 'Active (in IPL ' + COMBINED_SEASONS[COMBINED_SEASONS.length - 1] + ' data)' : 'Not in IPL ' + COMBINED_SEASONS[COMBINED_SEASONS.length - 1] + ' data';
+  });
+  const have = new Set(all.map(p => p.name));
+  readCustom().forEach(c => {
+    if (have.has(c.name)) return;                 // never duplicate a player already in the data
+    const teams = c.teams || {};
+    all.push({
+      cricsheetId: 'custom:' + slugOf(c.name), name: c.name, countryCode: c.countryCode, country: c.country, nationalitySource: 'admin',
+      role: c.role, categories: [c.role], bowlingStyle: c.bowlingStyle || null, battingStyle: c.battingStyle || null, batPosition: null, impact: 0,
+      firstSeason: null, statSeason: null, teams: Object.values(teams).flat().reduce((a, t) => { a[t] = 0; return a; }, {}), stats: null, sim: null,
+      seasonsPlayed: Object.keys(teams).filter(s => COMBINED_SEASONS.includes(s)), teamHistory: teams, statsBySeason: {}, status: c.status || 'Added by admin', custom: true, notes: c.notes || null
+    });
+  });
+  all.sort((a, b) => b.impact - a.impact);
+  all.forEach((p, i) => { const r = i / all.length; p.basePrice = p.custom ? 50 : r < 0.08 ? 200 : r < 0.2 ? 150 : r < 0.4 ? 100 : r < 0.7 ? 75 : 50; p.priceSource = 'simulation-tier'; });
+  all.sort((a, b) => a.name.localeCompare(b.name));
+  all.forEach((p, i) => { p.id = i + 1; });
+  return all;
+}
 
 function buildPool(season = LATEST) {
   if (season === LEGENDS) return buildLegends();
+  if (season === COMBINED) return buildCombined();
   const list = buildSeason(season);
   // household names who did not play that season (e.g. MS Dhoni) are always auctionable at their peak season
   const have = new Set(list.map(p => p.name));
@@ -87,12 +154,12 @@ function buildPool(season = LATEST) {
   return list;
 }
 
-function buildSeason(season, only) {
+function buildSeason(season, only, minMatches = 3) {
   const prev = String(Number(season) - 1);
   const list = [];
   for (const p of (only || Object.values(RAW.players))) {
     const cur = p.seasons[season];
-    if (!cur || cur.matches < 3) continue;
+    if (!cur || cur.matches < minMatches) continue;
     const win = [cur, p.seasons[prev]].filter(Boolean);
     const batBalls = win.reduce((a, x) => a + x.bat.balls, 0);
     const bowlBalls = win.reduce((a, x) => a + x.bowl.balls, 0);
@@ -191,6 +258,6 @@ const leagueVenue = (() => {
 
 module.exports = {
   ICONS,
-  buildPool, LEGENDS, seasons, LATEST, venues, leagueVenue, league: RAW.league, source: RAW.source, matchesUsed: RAW.matchesUsed,
+  buildPool, LEGENDS, COMBINED, COMBINED_SEASONS, readCustom, writeCustom, cleanCustom, seasons, LATEST, venues, leagueVenue, league: RAW.league, source: RAW.source, matchesUsed: RAW.matchesUsed,
   attribution: 'Ball-by-ball data: Cricsheet.org, ODC-By 1.0 licence.', COUNTRY_NAMES
 };

@@ -7,7 +7,6 @@ const ipl = require('./iplData');
 const T = require('./tournament');
 const lots = require('./lots');
 const { photoFor } = require('./photos');
-const PHOTOS = (() => { try { return require('../data/photos.json'); } catch (e) { return {}; } })();   // free-licence Wikimedia photos (scripts/fetch-photos.js)
 const { Hub } = require('./matches');
 const SC = require('../public/scorecard');
 
@@ -208,7 +207,7 @@ class Room {
       this.players.forEach(p => { p.purse = b; });
     }
     if (season !== undefined) {
-      if (String(season) !== ipl.LEGENDS && !ipl.seasons.includes(String(season))) return fail('Unknown season.');
+      if (String(season) !== ipl.LEGENDS && String(season) !== ipl.COMBINED && !ipl.seasons.includes(String(season))) return fail('Unknown season.');
       this.settings.season = String(season);
     }
     this.touch();
@@ -228,6 +227,7 @@ class Room {
       p.socketId = null;
       p.connected = false;
       if (this.hostId === pid) this.scheduleHostTransfer();
+      if (this.phase === 'auction') this.recheckSkips(); // an offline team no longer blocks a unanimous skip
     }
     this.touch();
     this.notify();
@@ -324,7 +324,8 @@ class Room {
       startedAt: now,
       window: this.firstWindow(),
       endsAt: now + this.firstWindow(),
-      bids: 0, bidderIds: [], autos: {}, marquee: this.marquee.has(id)
+      bids: 0, bidderIds: [], autos: {}, marquee: this.marquee.has(id),
+      stars: this.starCounts()[id] || 0
     };
     this.lastResult = null;
     // watchlist entries with a max bid become auto-bids for this lot
@@ -334,7 +335,7 @@ class Room {
       if (t.watch && t.watch[id] > 0) this.lot.autos[t.id] = t.watch[id];
     });
     this.armTimer();
-    this.log('lot', `${this.lot.marquee ? '⭐ MARQUEE: ' : ''}Lot #${this.lot.n}: ${p.name} (${p.role}, ${p.country}) - base ${formatMoney(p.basePrice)}`);
+    this.log('lot', `${this.lot.marquee ? '⭐ MARQUEE: ' : this.lot.stars ? '★ STAR PLAYER: ' : ''}Lot #${this.lot.n}: ${p.name} (${p.role}, ${p.country}) - base ${formatMoney(p.basePrice)}`);
     this.emit({ type: 'lot', playerId: id, marquee: this.lot.marquee, watchers });
     this.runAutos();
     this.touch();
@@ -458,7 +459,93 @@ class Room {
       if (!Number.isInteger(max) || max < 0 || max > team.purse) return fail('Pick a ceiling within your purse.');
       if (Object.keys(team.watch).length >= 30 && team.watch[playerId] === undefined) return fail('Watchlist is full (30).');
       team.watch[playerId] = max;
+      // starring and voting to skip the same player contradict each other: the star wins
+      if (p.skipVotes && p.skipVotes.includes(pid)) p.skipVotes = p.skipVotes.filter(x => x !== pid);
     }
+    this.prioritiseStars();
+    this.touch();
+    this.notify();
+    return { ok: true };
+  }
+
+  /* ------------------------- star players & skip voting ----------------------- */
+
+  /** How many teams have starred each player (private per team; only the count is shared). */
+  starCounts() {
+    const counts = {};
+    this.players.forEach(t => Object.keys(t.watch || {}).forEach(id => { counts[id] = (counts[id] || 0) + 1; }));
+    return counts;
+  }
+
+  /**
+   * Star round: players any team has starred are pulled to the front of the queue (most-starred first,
+   * otherwise keeping their existing order) so a favourite can never be buried or forgotten.
+   */
+  prioritiseStars() {
+    if (this.phase !== 'auction' || this.settings.starFirst === false || !this.queue.length) return;
+    const counts = this.starCounts();
+    const idx = new Map(this.queue.map((id, i) => [id, i]));
+    const starred = this.queue.filter(id => counts[id]);
+    if (!starred.length) return;
+    starred.sort((a, b) => counts[b] - counts[a] || idx.get(a) - idx.get(b));
+    const rest = this.queue.filter(id => !counts[id]);
+    this.queue = [...starred, ...rest];
+  }
+
+  /** Teams whose agreement a skip needs: everyone currently seated and connected. */
+  skipVoters() { return this.players.filter(t => t.connected); }
+
+  /** Vote (on = true) or withdraw (on = false) a vote to skip a player who has not come up yet. */
+  voteSkip(pid, playerId, on = true) {
+    const team = this.getPlayer(pid);
+    if (!team) return fail('You are not in this room.');
+    if (this.phase !== 'auction') return fail('The auction is not running.');
+    const p = this.getPoolPlayer(playerId);
+    if (!p) return fail('Unknown player.');
+    if (p.status !== 'available' || (this.lot && this.lot.playerId === p.id)) return fail('Only players still waiting in the queue can be skipped.');
+    p.skipVotes = p.skipVotes || [];
+    if (on) {
+      if (p.skipVotes.includes(pid)) return fail('You already voted to skip this player.');
+      if (team.watch && team.watch[p.id] !== undefined) return fail('You starred this player - remove the star before voting to skip.');
+      p.skipVotes.push(pid);
+    } else {
+      if (!p.skipVotes.includes(pid)) return fail('You have not voted to skip this player.');
+      p.skipVotes = p.skipVotes.filter(x => x !== pid);
+    }
+    this.checkSkip(p);
+    this.touch();
+    this.notify();
+    return { ok: true };
+  }
+
+  /** Skip the player once every connected team has voted for it (also re-checked when teams leave). */
+  checkSkip(p) {
+    if (p.status !== 'available' || !p.skipVotes || !p.skipVotes.length) return false;
+    const voters = this.skipVoters();
+    const ids = new Set(this.players.map(t => t.id));
+    p.skipVotes = p.skipVotes.filter(id => ids.has(id));
+    if (!voters.length || !voters.every(t => p.skipVotes.includes(t.id))) return false;
+    p.status = 'skipped';
+    p.skipVotes = [];
+    this.queue = this.queue.filter(id => id !== p.id);
+    this.log('info', `⏭ ${p.name} was SKIPPED - every team agreed.`);
+    this.emit({ type: 'skipped', playerId: p.id });
+    return true;
+  }
+  recheckSkips() { this.pool.forEach(p => this.checkSkip(p)); }
+
+  /** Host: put a skipped player back at the front of the queue. */
+  restoreSkipped(pid, playerId) {
+    const err = this.requireHost(pid);
+    if (err) return err;
+    if (this.phase !== 'auction') return fail('The auction is not running.');
+    const p = this.getPoolPlayer(playerId);
+    if (!p || p.status !== 'skipped') return fail('That player is not in the skipped list.');
+    p.status = 'available';
+    p.skipVotes = [];
+    this.queue.unshift(p.id);
+    this.log('info', `↩ ${p.name} is back in the auction.`);
+    this.emit({ type: 'restored', playerId: p.id });
     this.touch();
     this.notify();
     return { ok: true };
@@ -542,7 +629,7 @@ class Room {
         this.persist.saveAuction({
           room: this.code, season: this.settings.season, budget: this.settings.budget,
           franchises: this.players.map(p => ({ team: p.team, owner: p.owner, primary: p.primary, secondary: p.secondary })),
-          sales: this.pool.filter(p => p.status !== 'available').map(p => ({
+          sales: this.pool.filter(p => p.status === 'sold' || p.status === 'unsold').map(p => ({
             cricsheetId: p.cricsheetId || String(p.id), name: p.name, franchise: p.teamId ? this.getPlayer(p.teamId).team : null,
             owner: p.teamId ? this.getPlayer(p.teamId).owner : null, price: p.price, result: p.status
           }))
@@ -568,6 +655,7 @@ class Room {
     this.poolStatic = this.pool.map(x => this.staticPlayer(x));
     this.poolVersion++;
     this.queue = shuffle(unsold.map(p => p.id));
+    this.prioritiseStars();
     this.lastResult = null;
     this.log('info', `Unsold recall #${this.recalls}: ${unsold.length} player${unsold.length === 1 ? '' : 's'} back on the block with base prices cut by 20%.`);
     this.emit({ type: 'recall', n: this.recalls });
@@ -599,12 +687,40 @@ class Room {
     if (err) return err;
     if (this.phase !== 'auction_done') return fail('Finish the auction first.');
     this.tournament = T.createTournament(this.players.map(p => p.id));
+    // every tournament has its own id, so its matches, stats, awards and history are never mixed with another one
+    this.tournament.id = crypto.randomBytes(5).toString('hex');
+    this.tournament.startedAt = Date.now();
     this.phase = 'tournament';
+    this.persistTournament();
     this.log('info', `The tournament begins! ${this.tournament.fixtures.length} league matches, then playoffs for the top teams.`);
     this.emit({ type: 'tournament_start' });
     this.touch();
     this.notify();
     return { ok: true };
+  }
+
+  /** Save (or refresh) this tournament's permanent record: teams, standings, fixtures, awards. Never overwrites another tournament. */
+  persistTournament() {
+    const t = this.tournament;
+    if (!t || !this.persist || !this.persist.saveTournament) return;
+    try {
+      const nm = id => (this.getPlayer(id) || {}).team || '?';
+      const standings = T.computeStandings(t.fixtures, this.players.map(p => p.id)).map(r => ({ ...r, team: nm(r.teamId) }));
+      const all = [...t.fixtures, ...((t.playoffs && t.playoffs.matches) || [])];
+      const fixtures = all.map(f => ({ id: f.id, label: f.label || null, home: nm(f.home), away: nm(f.away), homeId: f.home, awayId: f.away, matchId: f.matchId || null,
+        summary: f.result ? f.result.summary : null, winner: f.result ? nm(f.result.winner) : null, innings: f.result ? f.result.innings : null }));
+      const final = t.playoffs && t.playoffs.matches.find(m => m.id === 'fn' && m.result);
+      const done = t.status === 'complete';
+      const runnerUp = done ? (final ? nm(final.result.loser) : (standings[1] || {}).team || null) : null;
+      this.persist.saveTournament({
+        id: t.id, room: this.code, name: t.name || (this.settings.season === ipl.COMBINED ? 'IPL 2024-26 combined' : this.settings.season === ipl.LEGENDS ? 'IPL Legends' : 'IPL ' + this.settings.season) + ' League · room ' + this.code,
+        season: this.settings.season, status: done ? 'complete' : 'running', startedAt: t.startedAt, endedAt: done ? (t.endedAt || Date.now()) : null,
+        championId: t.champion || null, championName: t.champion ? nm(t.champion) : null, runnerUp,
+        finalSummary: final ? final.result.summary : null,
+        teams: this.players.map(p => ({ id: p.id, team: p.team, owner: p.owner || null, primary: p.primary, secondary: p.secondary, squad: this.squadOf(p).map(x => x.name) })),
+        standings, fixtures, awards: done && this.persist.awards ? this.persist.awards(t.id) : null
+      });
+    } catch (e) { console.error('persistTournament failed', e); }
   }
 
   /** Simulate one fixture or playoff match with the ball-by-ball engine and store its summary on `f`. */
@@ -628,6 +744,7 @@ class Room {
     const ia = inns.find(i => i.teamId === a.id), ib = inns.find(i => i.teamId === b.id);
     this.log('match', `${f.label ? f.label + ': ' : ''}${a.team} ${ia.runs}/${ia.wkts} vs ${b.team} ${ib.runs}/${ib.wkts} - ${f.result.summary}`);
     this.emit({ type: 'match', fixtureId: f.id, winner: f.result.winner });
+    this.persistTournament();
     return f;
   }
 
@@ -668,10 +785,12 @@ class Room {
     const t = this.tournament;
     t.champion = championId;
     t.status = 'complete';
+    t.endedAt = Date.now();
     this.phase = 'finished';
     const champ = this.getPlayer(t.champion);
     this.log('info', `${champ.team} are the CHAMPIONS!`);
     this.emit({ type: 'champion', teamId: t.champion });
+    this.persistTournament();
   }
 
   playNext(pid) {
@@ -726,7 +845,9 @@ class Room {
       id: p.id, name: p.name, country: p.country, countryCode: p.countryCode, role: p.role, categories: p.categories || [p.role],
       basePrice: p.basePrice, priceSource: p.priceSource || null, bowlingStyle: p.bowlingStyle || null, stats: p.stats || null,
       firstSeason: p.firstSeason || null, statSeason: p.statSeason || null, teams: p.teams || null,
-      photo: photoFor(p.name, PHOTOS),
+      photo: photoFor(p.name),
+      seasonsPlayed: p.seasonsPlayed || null, teamHistory: p.teamHistory || null, statsBySeason: p.statsBySeason || null,
+      battingStyle: p.battingStyle || null, playerStatus: p.status || null, custom: !!p.custom,
       lotCategory: (this.lotCategory && this.lotCategory[p.id]) || null
     };
   }
@@ -749,6 +870,7 @@ class Room {
   stateFor(pid) {
     const c = this.config;
     const t = this.tournament;
+    const starCounts = this.starCounts();
     return {
       code: this.code,
       phase: this.phase,
@@ -762,12 +884,16 @@ class Room {
       teams: this.players.map(p => this.publicTeam(p)),
       settings: { ...this.settings, seasons: ipl.seasons, source: c.PLAYER_SOURCE },
       poolVersion: this.poolVersion,
-      pool: this.pool.map(p => [p.id, p.status, p.price, p.teamId]),
+      pool: this.pool.map(p => [p.id, p.status, p.price, p.teamId, (p.skipVotes || []).length, starCounts[p.id] || 0]),
+      skip: { need: this.skipVoters().length, mine: this.pool.filter(p => (p.skipVotes || []).includes(pid)).map(p => p.id) },
+      starQueue: this.queue.filter(id => starCounts[id]).slice(0, 12),
+      starsLeft: this.queue.filter(id => starCounts[id]).length,
+      skippedCount: this.pool.filter(p => p.status === 'skipped').length,
       matches: this.hub.state(),
       lot: this.lot && {
         n: this.lot.n, playerId: this.lot.playerId, bid: this.lot.bid, bidderId: this.lot.bidderId,
         nextBid: this.lot.nextBid, endsAt: this.lot.endsAt, window: this.lot.window,
-        bids: this.lot.bids, bidders: this.lot.bidderIds.length, marquee: this.lot.marquee,
+        bids: this.lot.bids, bidders: this.lot.bidderIds.length, marquee: this.lot.marquee, stars: this.lot.stars || 0,
         myAuto: this.lot.autos[pid] || 0, autoCount: Object.keys(this.lot.autos).length
       },
       fast: !!this.fast, recalls: this.recalls || 0,
@@ -779,6 +905,7 @@ class Room {
       feed: this.feed.slice(-80),
       history: this.history,
       tournament: t && {
+        id: t.id, played: t.fixtures.filter(x => x.result).length + ((t.playoffs && t.playoffs.matches.filter(m => m.result).length) || 0),
         status: t.status,
         champion: t.champion,
         fixtures: t.fixtures,

@@ -75,7 +75,8 @@ class Hub {
     const record = {
       id, room: room.code, kind, season: room.settings.season, homeId, awayId, homeName: home.team, awayName: away.team,
       winnerId: sim.result.winner, summary: sim.result.summary, potm, seed: sim.seed, conditions: sim.conditions,
-      meta, events: sim.events, commentary, scorecard, playedAt: Date.now()
+      meta, events: sim.events, commentary, scorecard, playedAt: Date.now(),
+      tournamentId: kind !== 'friendly' && room.tournament ? room.tournament.id : null
     };
     if (room.persist) {
       try { room.persist.saveMatch(record); } catch (e) { console.error('saveMatch failed', e); }

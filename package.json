@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node test/flow.test.js && node test/engine.test.js && node test/matches.test.js && node test/auction.test.js && node test/lots.test.js"
+    "test": "node test/flow.test.js && node test/engine.test.js && node test/matches.test.js && node test/auction.test.js && node test/lots.test.js && node test/skip.test.js && node test/awards.test.js && node test/images.test.js"
   },
   "engines": {
     "node": ">=18"
@@ -15,8 +15,7 @@
   "dependencies": {
     "better-sqlite3": "^13.2.0",
     "express": "^4.19.2",
-    "socket.io": "^4.7.5",
-    "three": "^0.170.0"
+    "socket.io": "^4.7.5"
   },
   "devDependencies": {
     "socket.io-client": "^4.7.5"

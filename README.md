@@ -46,11 +46,29 @@ Caveats: nationality and bowling style are hand-curated (`data/curated.json`); b
 ## Deploy (Render)
 `render.yaml` is included: build `npm install`, start `npm start`, health check `/healthz`. Redeploys clear in-memory rooms.
 
-## 3D stadium view
-The match theatre has a **🎮 3D** mode (Three.js, bundled in `public/vendor`, MIT licence). It replays every ball of the stored event log in a procedural stadium: run-up, delivery, shot, fielders, boundaries, stumps flying, umpire signals, crowd, day/night. Cameras: Auto (broadcast + ball follow), Batter, Top, Orbit (drag/scroll). The result of each ball always comes from the event log; the in-between motion (shot direction, which fielder collects) is cosmetic and deterministic per ball. Toggle it off for the 2D text view (the choice is remembered). Falls back to 2D when WebGL is unavailable.
+## Match simulation (over by over)
+The match theatre replays every ball of the stored, server-generated event log: **Start Match**, **Play Ball**, **Auto Over**, **Auto Match**, **Pause / Resume** and 1x/2x/4x speed. A live scorecard (score, overs, CRR/RRR, target, striker, non-striker, bowler), ball-by-ball commentary and a lightweight 2D ground animation (`public/field2d.js`, plain SVG, no assets) show sixes, fours, wickets, wides and over breaks. Controls only change *when* an event is shown, never *what* it is, so the result cannot change. Outcomes come from the seeded engine in `src/engine/match.js`, which weighs batting/bowling ratings, pitch, weather and match situation.
 
-## Player photos
-Where a freely licensed photo exists on Wikipedia/Wikimedia Commons it is shown instead of the generated avatar (hot-linked from Wikimedia, with author and licence credited in the player stats window). Players without a free photo keep the avatar. Refresh with `node scripts/fetch-photos.js` (writes `data/photos.json`; polite rate limit, resumable). Photos are not always current or in the right kit.
+## Star players and skipping
+In the **Players** tab every player has a **★** (private favourite; teams only see how many stars a player has) and a **Skip** vote. Starred players are pulled to the front of the queue (a "star round") and cannot be skipped by vote. A player is skipped only when **every connected team** votes to skip; skipped players leave the queue, appear in the Skipped list, and the host can bring them back.
 
-### Your own photos
-Drop images in `public/players/` named like `ms-dhoni.jpg` (exact names for every player: `public/players/FILENAMES.txt`, refresh with `node scripts/photo-checklist.js`). They take priority over the Wikimedia photos. Optional credits in `public/players/credits.json` (`{"ms-dhoni": "Photographer"}`). Only use images you have the rights to.
+## Player photos (automatic image research)
+Photos are found, verified and stored automatically. Full design: [docs/IMAGE_RESEARCH_PLAN.md](docs/IMAGE_RESEARCH_PLAN.md).
+
+- **Identity is proven, never guessed:** Cricsheet id -> Cricinfo id (Cricsheet register) -> Wikidata item (P2697) -> must be a human cricketer with a compatible name -> its Wikimedia Commons image. Ambiguous or unprovable players keep the placeholder.
+- **Licences:** only CC0, Public Domain, CC BY and CC BY-SA are accepted by default. Opt in to more with `IMAGE_EXTRA_LICENSES` (e.g. `GODL-India`, the Indian Government Open Data Licence used for many official photos of Kohli, Dhoni, Bumrah; attribution required and shown in the player profile). Author and licence are stored and credited.
+- **Storage:** images are downloaded once into `IMAGE_DIR` (default `data/player-images/`) and served from `/player-images/`. On Render attach a persistent disk and point `DB_PATH` and `IMAGE_DIR` at it.
+- **Background job:** starts 30 s after boot and every 6 h, in batches, with per-host rate limits, backoff, response caching and an error log. Disable with `IMAGE_JOB=0`.
+- **Dashboard:** open `/admin`. Set `ADMIN_TOKEN` to use it remotely (without a token only localhost can). Buttons: Search Missing Images, Retry Failed Searches, Verify Images, Approve All High-Confidence Matches, per-row Approve / Reject / Replace Image.
+- **Auto-approval** needs confidence >= 0.90 (id match, human cricketer, name check, free licence, >= 200 px, not a duplicate). Everything else waits in *Pending verification* and is never shown. Set `AUTO_APPROVE=0` to review every image.
+- Your own files in `public/players/<slug>.jpg` (see `public/players/FILENAMES.txt`) still take priority over everything.
+- The old `scripts/fetch-photos.js` / `data/photos.json` name-search hot-linking is no longer used.
+
+| Var | Purpose |
+|---|---|
+| `ADMIN_TOKEN` | enables the dashboard/API remotely (header `x-admin-token`) |
+| `IMAGE_DIR` | permanent image folder |
+| `IMAGE_JOB` | `0` disables the background job |
+| `AUTO_APPROVE` | `0` = every match needs manual approval |
+| `IMAGE_EXTRA_LICENSES` | extra accepted licences, comma separated |
+| `IMAGE_CONTACT` | contact text added to the User-Agent (Wikimedia asks for one) |
